@@ -91,7 +91,7 @@ export const mapBackendTransactionToUi = (t: any, userName: string = 'Tôi'): Tr
     date: t.transaction_date ? new Date(t.transaction_date).toLocaleDateString('vi-VN') : undefined,
     amount: t.type === 'expense' ? -Math.abs(t.amount) : Math.abs(t.amount),
     type: uiType,
-    category: t.category_name || (isFundAction ? 'Đóng góp quỹ' : (isTransfer ? 'Chuyển ví' : (t.type === 'expense' ? 'Chi tiêu' : 'Thu nhập'))),
+    category: t.category_name || t.category || (isFundAction ? 'Đóng góp quỹ' : (isTransfer ? 'Chuyển ví' : (t.type === 'expense' ? 'Chi tiêu khác' : 'Thu nhập'))),
     iconType: isFundAction ? 'transfer' : (isTransfer ? 'transfer' : (t.type === 'expense' ? 'shopping' : 'salary')),
     sourceWalletId: t.account_id,
     sourceWalletName: t.account_name,
@@ -306,6 +306,8 @@ class ApiService {
     create: (payload: {
       account_id: string;
       category_id?: string;
+      category?: string;
+      category_name?: string;
       amount: number;
       type: 'income' | 'expense';
       note?: string;

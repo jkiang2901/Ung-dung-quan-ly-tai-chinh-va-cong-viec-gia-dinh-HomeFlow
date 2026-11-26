@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { X, SlidersHorizontal, Check, Edit2, ShieldAlert } from 'lucide-react-native';
 import type { CategoryBudget, Transaction, RoleType } from '../../types';
+import { INITIAL_BUDGET_LIMITS } from '../../mockData';
 
 interface BudgetLimitModalProps {
   visible: boolean;
@@ -35,12 +36,32 @@ export const BudgetLimitModal: React.FC<BudgetLimitModalProps> = ({
 
   if (!visible) return null;
 
-  // Calculate actual spending per category
+  const activeBudgets = budgets && budgets.length > 0 ? budgets : INITIAL_BUDGET_LIMITS;
+
+  // Smart normalize: map bất kỳ tên danh mục cũ/biến thể về tên chuẩn
+  const normalizeCategory = (catName?: string): string => {
+    if (!catName) return 'Chi tiêu khác';
+    const c = catName.trim().toLowerCase();
+    if (c.includes('ăn') || c.includes('uống') || c.includes('ẩm thực') || c.includes('food')) return 'Ăn uống';
+    if (c.includes('mua sắm') || c.includes('shopping') || c.includes('sinh hoạt')) return 'Mua sắm';
+    if (c.includes('hóa đơn') || c.includes('điện') || c.includes('nước') || c.includes('tiện ích') || c.includes('bill')) return 'Hóa đơn & Tiện ích';
+    if (c.includes('di chuyển') || c.includes('xe') || c.includes('xăng') || c.includes('transport')) return 'Di chuyển & Xe cộ';
+    if (c.includes('y tế') || c.includes('sức khỏe') || c.includes('thuốc') || c.includes('khám')) return 'Y tế & Sức khỏe';
+    if (c.includes('giáo dục') || c.includes('học') || c.includes('sách')) return 'Giáo dục';
+    if (c.includes('giải trí') || c.includes('du lịch') || c.includes('chơi')) return 'Giải trí & Du lịch';
+    return catName;
+  };
+
+  // Calculate actual spending per category (chuẩn hóa danh mục)
   const categorySpentMap = new Map<string, number>();
   transactions.forEach((t) => {
     if (t.type === 'expense') {
-      const current = categorySpentMap.get(t.category) || 0;
-      categorySpentMap.set(t.category, current + Math.abs(t.amount));
+      const norm = normalizeCategory(t.category);
+      categorySpentMap.set(norm, (categorySpentMap.get(norm) || 0) + Math.abs(t.amount));
+      // Giữ cả key gốc để fallback
+      if (t.category && t.category !== norm) {
+        categorySpentMap.set(t.category, (categorySpentMap.get(t.category) || 0) + Math.abs(t.amount));
+      }
     }
   });
 
@@ -103,8 +124,9 @@ export const BudgetLimitModal: React.FC<BudgetLimitModalProps> = ({
                 )}
 
                 <View style={styles.limitList}>
-                  {budgets.map((b) => {
-                    const spent = categorySpentMap.get(b.category) || 0;
+                  {activeBudgets.map((b) => {
+                    const normCat = normalizeCategory(b.category);
+                    const spent = categorySpentMap.get(b.category) ?? categorySpentMap.get(normCat) ?? 0;
                     const percent = Math.min(100, Math.round((spent / b.limit) * 100)) || 0;
                     const isOver = spent > b.limit;
                     const isEditing = editingCat === b.category;

@@ -64,10 +64,10 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({
 
   // Reset or create link on open
   useEffect(() => {
-    if (visible && userRole === 'OWNER') {
+    if (visible) {
       handleGenerateLink(selectedRole);
     }
-  }, [visible, userRole]);
+  }, [visible, householdId]);
 
   const handleGenerateLink = async (roleToUse: RoleType) => {
     setIsGenerating(true);
@@ -75,7 +75,7 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({
     setCopied(false);
     try {
       const backendRole = roleToUse === 'VIEWER' ? 'viewer' : 'member';
-      const res = await api.households.inviteMember(householdId, {
+      const res = await api.households.inviteMember(householdId || 'default-household', {
         role: backendRole,
       });
 
@@ -90,21 +90,10 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({
           onInviteLinkGenerated(res.invite_token, roleToUse);
         }
       } else {
-        // Fallback token
-        const mockToken = `inv_${Date.now()}`;
-        const baseUrl =
-          typeof window !== 'undefined' && window.location
-            ? `${window.location.origin}${window.location.pathname}`
-            : 'https://homeflow.app';
-        setGeneratedLink(`${baseUrl}?invite=${mockToken}`);
+        setError(res.message || 'Không thể tạo link mời gia đình.');
       }
     } catch (err: any) {
-      const mockToken = `inv_${Date.now()}`;
-      const baseUrl =
-        typeof window !== 'undefined' && window.location
-          ? `${window.location.origin}${window.location.pathname}`
-          : 'https://homeflow.app';
-      setGeneratedLink(`${baseUrl}?invite=${mockToken}`);
+      setError(err.message || 'Lỗi kết nối khi tạo link mời.');
     } finally {
       setIsGenerating(false);
     }

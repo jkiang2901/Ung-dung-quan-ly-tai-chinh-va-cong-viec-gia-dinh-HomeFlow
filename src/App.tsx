@@ -50,6 +50,7 @@ import type {
   UserPreferences,
 } from './types';
 import { DEFAULT_USER_PREFERENCES, getRoleLabel } from './types';
+import { INITIAL_BUDGET_LIMITS } from './mockData';
 
 export function App() {
   const [showSplash, setShowSplash] = useState<boolean>(true);
@@ -61,9 +62,13 @@ export function App() {
   const [actionModalType, setActionModalType] = useState<ModalType>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  // App domain states - khởi tạo rỗng, dữ liệu thật lấy từ MongoDB Atlas
-  const members: FamilyMember[] = currentUser
-    ? [
+  // App domain states - dữ liệu thật lấy từ MongoDB Atlas
+  const [currentHouseholdId, setCurrentHouseholdId] = useState<string>('');
+  const [members, setMembers] = useState<FamilyMember[]>([]);
+
+  useEffect(() => {
+    if (currentUser) {
+      setMembers([
         {
           id: currentUser.id,
           name: currentUser.name,
@@ -72,8 +77,11 @@ export function App() {
           avatar: currentUser.avatar,
           email: currentUser.email,
         },
-      ]
-    : [];
+      ]);
+    } else {
+      setMembers([]);
+    }
+  }, [currentUser]);
   const [wallets, setWallets] = useState<Wallet[]>(() => {
     if (typeof window !== 'undefined' && window.localStorage) {
       try {
@@ -102,7 +110,26 @@ export function App() {
     }
   }, [wallets]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [budgetLimits, setBudgetLimits] = useState<CategoryBudget[]>([]);
+  const [budgetLimits, setBudgetLimits] = useState<CategoryBudget[]>(() => {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        const stored = window.localStorage.getItem('homeflow_budget_limits');
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch {}
+    }
+    return INITIAL_BUDGET_LIMITS;
+  });
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.localStorage && budgetLimits.length > 0) {
+      try {
+        window.localStorage.setItem('homeflow_budget_limits', JSON.stringify(budgetLimits));
+      } catch {}
+    }
+  }, [budgetLimits]);
   const [invitations, setInvitations] = useState<FamilyInvitation[]>([]);
   const [tasks, setTasks] = useState<HouseholdTask[]>([]);
   const [debts, setDebts] = useState<DebtItem[]>(() => {
@@ -249,18 +276,36 @@ export function App() {
     }, 3200);
   };
 
-  // Phát hiện và xử lý link mời gia nhập (?invite=TOKEN hoặc ?token=TOKEN)
+  // Phát hiện và xử lý link mời gia nhập (?invite=TOKEN hoặc ?token=TOKEN hoặc hash)
   useEffect(() => {
     if (typeof window !== 'undefined' && window.location) {
       const searchParams = new URLSearchParams(window.location.search);
-      const inviteToken = searchParams.get('invite') || searchParams.get('token');
+      let inviteToken = searchParams.get('invite') || searchParams.get('token');
+
+      // Hỗ trợ cả trường hợp hash router của Expo/React Native Web
+      if (!inviteToken && window.location.hash) {
+        const hashParts = window.location.hash.split('?');
+        if (hashParts[1]) {
+          const hashParams = new URLSearchParams(hashParts[1]);
+          inviteToken = hashParams.get('invite') || hashParams.get('token');
+        }
+      }
+
+      // Khôi phục từ localStorage nếu trước đó chưa đăng nhập
+      if (!inviteToken && window.localStorage) {
+        inviteToken = window.localStorage.getItem('homeflow_pending_invite_token');
+      }
+
       if (inviteToken) {
+        if (window.localStorage) {
+          window.localStorage.setItem('homeflow_pending_invite_token', inviteToken);
+        }
         api.households
           .getInvitationInfo(inviteToken)
           .then((res) => {
             if (res.success && res.data) {
               setPendingInvitation({
-                token: inviteToken,
+                token: inviteToken!,
                 household_id: res.data.household_id,
                 household_name: res.data.household_name,
                 currency: res.data.currency,
@@ -277,7 +322,7 @@ export function App() {
           });
       }
     }
-  }, []);
+  }, [currentUser]);
 
   // Khôi phục phiên đăng nhập thật nếu đã lưu token trong localStorage
   useEffect(() => {
@@ -365,6 +410,26 @@ export function App() {
       if (debtsRes.success && Array.isArray(debtsRes.data)) {
         const mappedDebts = debtsRes.data.map(mapBackendDebtToUi);
         setDebts(mappedDebts);
+      }
+
+      // 5. Tải thông tin gia đình & danh sách thành viên thực tế
+      const hhRes = await api.households.list();
+      if (hhRes.success && Array.isArray(hhRes.data) && hhRes.data.length > 0) {
+        const activeHh = hhRes.data[0];
+        setCurrentHouseholdId(activeHh.id);
+
+        const membersRes = await api.households.getMembers(activeHh.id);
+        if (membersRes.success && Array.isArray(membersRes.data)) {
+          const mappedMembers: FamilyMember[] = membersRes.data.map((m: any) => ({
+            id: m.user_id || m.id,
+            name: m.display_name || m.name || 'Thành viên',
+            role: (m.role?.toUpperCase() || 'MEMBER') as RoleType,
+            roleLabel: getRoleLabel((m.role?.toUpperCase() || 'MEMBER') as RoleType),
+            avatar: m.avatar_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=250',
+            email: m.email || '',
+          }));
+          setMembers(mappedMembers);
+        }
       }
     } catch (err: any) {
       console.warn('⚠️ Không thể kết nối tới MongoDB Atlas:', err.message);
@@ -695,8 +760,9 @@ export function App() {
       return;
     }
 
-    if (targetWallet && targetWallet.balance < data.amount) {
-      showToastMessage(`Cảnh báo: Số dư ví "${targetWallet.name}" đang bị âm/thiếu.`);
+    if (targetWallet.balance < data.amount) {
+      showToastMessage(`⚠️ Không đủ tiền thực hiện yêu cầu! Số dư ví "${targetWallet.name}" chỉ còn ${targetWallet.balance.toLocaleString('vi-VN')} đ.`);
+      return;
     }
 
     try {
@@ -704,6 +770,7 @@ export function App() {
         account_id: targetWallet.id,
         amount: data.amount,
         type: 'expense',
+        category: data.category,
         note: data.title,
       });
 
@@ -757,6 +824,7 @@ export function App() {
         account_id: targetWallet.id,
         amount: data.amount,
         type: 'income',
+        category: data.category,
         note: data.title,
       });
 
@@ -829,16 +897,24 @@ export function App() {
       return;
     }
 
-    setBudgetLimits((prev) =>
-      prev.map((b) => (b.category === category ? { ...b, limit: newLimit } : b))
-    );
+    setBudgetLimits((prev) => {
+      const updated = prev.some((b) => b.category === category)
+        ? prev.map((b) => (b.category === category ? { ...b, limit: newLimit } : b))
+        : [...prev, { id: `b-${Date.now()}`, category, limit: newLimit }];
+      if (typeof window !== 'undefined' && window.localStorage) {
+        try {
+          window.localStorage.setItem('homeflow_budget_limits', JSON.stringify(updated));
+        } catch {}
+      }
+      return updated;
+    });
     showToastMessage(`Đã cập nhật hạn mức danh mục "${category}" thành ${newLimit.toLocaleString('vi-VN')} đ`);
   };
 
   // 9. MỜI NGƯỜI THÂN
   const handleSendInvitation = (email: string, role: RoleType) => {
-    if (userRole !== 'OWNER') {
-      showToastMessage('⚠️ Chỉ Chủ Hộ Gia Đình mới có quyền gửi lời mời.');
+    if (userRole !== 'OWNER' && userRole !== 'ADMIN') {
+      showToastMessage('⚠️ Chỉ Chủ Hộ hoặc Quản Trị Viên mới có quyền gửi lời mời.');
       return;
     }
 
@@ -856,7 +932,7 @@ export function App() {
   };
 
   const handleCancelInvitation = (id: string) => {
-    if (userRole !== 'OWNER') return;
+    if (userRole !== 'OWNER' && userRole !== 'ADMIN') return;
     setInvitations((prev) => prev.filter((inv) => inv.id !== id));
     showToastMessage('Đã hủy lời mời.');
   };
@@ -875,11 +951,16 @@ export function App() {
       const res = await api.households.acceptInvitation(pendingInvitation.token);
       if (res.success) {
         showToastMessage(`🎉 Bạn đã tham gia gia đình "${pendingInvitation.household_name}" thành công!`);
-        if (typeof window !== 'undefined' && window.history && window.location) {
-          window.history.replaceState({}, document.title, window.location.pathname);
+        if (typeof window !== 'undefined') {
+          if (window.history && window.location) {
+            window.history.replaceState({}, document.title, window.location.pathname);
+          }
+          if (window.localStorage) {
+            window.localStorage.removeItem('homeflow_pending_invite_token');
+          }
         }
         setPendingInvitation(null);
-        fetchBackendData();
+        await fetchBackendData();
       } else {
         showToastMessage(`⚠️ ${res.message || 'Không thể chấp nhận lời mời'}`);
       }
@@ -891,8 +972,13 @@ export function App() {
   };
 
   const handleRejectInvitation = () => {
-    if (typeof window !== 'undefined' && window.history && window.location) {
-      window.history.replaceState({}, document.title, window.location.pathname);
+    if (typeof window !== 'undefined') {
+      if (window.history && window.location) {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+      if (window.localStorage) {
+        window.localStorage.removeItem('homeflow_pending_invite_token');
+      }
     }
     setPendingInvitation(null);
     showToastMessage('Đã từ chối lời mời gia nhập gia đình.');
@@ -1096,7 +1182,11 @@ export function App() {
               onAddIncome={() => setActionModalType('income')}
             />
             <MonthlySummary totalIncome={totalIncome} totalExpense={totalExpense} />
-            <BudgetProgress spent={totalExpense} totalBudget={totalBudget} />
+            <BudgetProgress
+              spent={totalExpense}
+              totalBudget={totalBudget}
+              onOpenBudgetLimits={() => setBudgetLimitsVisible(true)}
+            />
             <QuickActions
               onAddIncome={() => setActionModalType('income')}
               onDeposit={() => setActionModalType('deposit')}
@@ -1207,7 +1297,14 @@ export function App() {
       )}
 
       {showSplash ? null : !currentUser ? (
-        <AuthScreen onLoginSuccess={handleLoginSuccess} />
+        <AuthScreen
+          onLoginSuccess={handleLoginSuccess}
+          inviteInfo={pendingInvitation ? {
+            household_name: pendingInvitation.household_name,
+            invited_by_name: pendingInvitation.invited_by_name,
+            role_label: pendingInvitation.role_label,
+          } : null}
+        />
       ) : (
         <View style={styles.innerContainer}>
           <Header
@@ -1247,6 +1344,7 @@ export function App() {
             wallets={wallets}
             userRole={userRole}
             defaultWalletId={userPreferences.defaultWalletId}
+            budgetLimits={budgetLimits}
             onClose={() => setActionModalType(null)}
             onSubmitExpense={handleAddExpense}
             onSubmitIncome={handleAddIncome}
@@ -1296,6 +1394,7 @@ export function App() {
 
           <InviteMemberModal
             visible={inviteModalVisible}
+            householdId={currentHouseholdId}
             currentUserEmail={currentUser.email}
             userRole={userRole}
             members={members}

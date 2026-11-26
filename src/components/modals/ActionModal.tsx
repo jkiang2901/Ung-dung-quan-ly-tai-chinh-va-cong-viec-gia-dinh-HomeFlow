@@ -20,8 +20,8 @@ const DateTimePicker = (() => {
   }
 })();
 
-import type { Wallet, RoleType } from '../../types';
-import { ShieldAlert } from 'lucide-react-native';
+import type { Wallet, RoleType, CategoryBudget } from '../../types';
+import { ShieldAlert, Target } from 'lucide-react-native';
 
 export type ModalType = 'deposit' | 'expense' | 'income' | 'transfer' | 'qr' | 'quick_add' | null;
 
@@ -30,6 +30,7 @@ interface ActionModalProps {
   wallets?: Wallet[];
   userRole?: RoleType;
   defaultWalletId?: string;
+  budgetLimits?: CategoryBudget[];
   onClose: () => void;
   onSubmitExpense: (data: { title: string; amount: number; category: string; user: string; sourceWalletId?: string; dateTime?: string }) => void;
   onSubmitIncome?: (data: { title: string; amount: number; category: string; user: string; destinationWalletId?: string; dateTime?: string }) => void;
@@ -58,6 +59,7 @@ export const ActionModal: React.FC<ActionModalProps> = ({
   wallets = [],
   userRole = 'OWNER',
   defaultWalletId,
+  budgetLimits = [],
   onClose,
   onSubmitExpense,
   onSubmitIncome,
@@ -67,7 +69,7 @@ export const ActionModal: React.FC<ActionModalProps> = ({
   const activeWallets = wallets.filter((w) => w.active);
   const [amount, setAmount] = useState<string>('');
   const [title, setTitle] = useState<string>('');
-  const [category, setCategory] = useState<string>('Ăn uống gia đình');
+  const [category, setCategory] = useState<string>('Ăn uống');
   const [user, setUser] = useState<string>('Tôi');
   const [transactionSubtype, setTransactionSubtype] = useState<'expense' | 'income'>('expense');
 
@@ -77,7 +79,7 @@ export const ActionModal: React.FC<ActionModalProps> = ({
       setCategory('Tiền lương');
     } else if (type === 'expense') {
       setTransactionSubtype('expense');
-      setCategory('Ăn uống gia đình');
+      setCategory('Ăn uống');
     }
   }, [type]);
 
@@ -161,6 +163,19 @@ export const ActionModal: React.FC<ActionModalProps> = ({
       }
       onClose();
     } else if (type === 'expense' || type === 'quick_add') {
+      if (transactionSubtype !== 'income') {
+        const sourceW = activeWallets.find((w) => w.id === fromWalletId);
+        if (!sourceW) {
+          setErrorMsg('Không tìm thấy ví nguồn hợp lệ hoặc chưa có tiền để thực hiện yêu cầu.');
+          return;
+        }
+        if (sourceW.balance < numAmount) {
+          setErrorMsg(
+            `Không đủ tiền để thực hiện yêu cầu! Số dư ví "${sourceW.name}" hiện có: ${sourceW.balance.toLocaleString('vi-VN')} đ — Cần: ${numAmount.toLocaleString('vi-VN')} đ`
+          );
+          return;
+        }
+      }
       onSubmitExpense({
         title: title || 'Chi tiêu gia đình',
         amount: numAmount,
@@ -173,11 +188,11 @@ export const ActionModal: React.FC<ActionModalProps> = ({
     } else if (type === 'deposit') {
       const sourceW = activeWallets.find((w) => w.id === depositSourceId);
       if (!sourceW) {
-        setErrorMsg('Vui lòng chọn nguồn tiền nạp quỹ.');
+        setErrorMsg('Không có ví cá nhân có tiền để nạp quỹ. Vui lòng tạo ví hoặc thêm thu nhập trước.');
         return;
       }
       if (sourceW.balance < numAmount) {
-        setErrorMsg(`Số dư ví "${sourceW.name}" không đủ (${sourceW.balance.toLocaleString('vi-VN')} đ).`);
+        setErrorMsg(`Không đủ tiền để thực hiện yêu cầu! Số dư ví "${sourceW.name}" hiện có ${sourceW.balance.toLocaleString('vi-VN')} đ.`);
         return;
       }
 
@@ -246,14 +261,20 @@ export const ActionModal: React.FC<ActionModalProps> = ({
   const modalInfo = getTitle();
   const IconComp = modalInfo.icon;
 
-  const expenseCategories = [
-    'Ăn uống gia đình',
-    'Giáo dục con cái',
-    'Mua sắm sinh hoạt',
-    'Giải trí & du lịch',
-    'Bé yêu',
-    'Khoản khác',
+  const defaultExpenseCategories = [
+    'Ăn uống',
+    'Mua sắm',
+    'Hóa đơn & Tiện ích',
+    'Di chuyển & Xe cộ',
+    'Y tế & Sức khỏe',
+    'Giáo dục',
+    'Giải trí & Du lịch',
+    'Chi tiêu khác',
   ];
+
+  // Ưu tiên và kết hợp các danh mục đã có trong bảng hạn mức ngân sách
+  const budgetCatNames = budgetLimits.map((b) => b.category);
+  const expenseCategories = Array.from(new Set([...budgetCatNames, ...defaultExpenseCategories]));
 
   const incomeCategories = [
     'Tiền lương',
@@ -396,6 +417,42 @@ export const ActionModal: React.FC<ActionModalProps> = ({
                         }}
                         style={styles.amountInput}
                       />
+                      {/* Live balance indicator — hiển thị khi nhập số tiền và có ví nguồn */}
+                      {(() => {
+                        const numAmt = parseFloat(amount.replace(/\D/g, '')) || 0;
+                        if (numAmt <= 0) return null;
+
+                        // Xác định ví nguồn tùy loại giao dịch
+                        let sourceWallet: typeof activeWallets[0] | undefined;
+                        if (type === 'deposit') {
+                          sourceWallet = activeWallets.find((w) => w.id === depositSourceId);
+                        } else if (type === 'transfer') {
+                          sourceWallet = activeWallets.find((w) => w.id === fromWalletId);
+                        } else if ((type === 'expense' || type === 'quick_add') && transactionSubtype !== 'income') {
+                          sourceWallet = activeWallets.find((w) => w.id === fromWalletId);
+                        }
+
+                        if (!sourceWallet) return null;
+
+                        const isInsufficient = sourceWallet.balance < numAmt;
+                        const remaining = sourceWallet.balance - numAmt;
+
+                        return (
+                          <View style={[
+                            styles.balanceHint,
+                            isInsufficient ? styles.balanceHintDanger : styles.balanceHintOk,
+                          ]}>
+                            <Text style={[
+                              styles.balanceHintText,
+                              isInsufficient ? { color: '#DC2626' } : { color: '#056839' },
+                            ]}>
+                              {isInsufficient
+                                ? `🚫 Không đủ tiền! Ví "${sourceWallet.name}" chỉ còn ${sourceWallet.balance.toLocaleString('vi-VN')} đ`
+                                : `✅ Ví "${sourceWallet.name}": còn lại ${remaining.toLocaleString('vi-VN')} đ sau giao dịch`}
+                            </Text>
+                          </View>
+                        );
+                      })()}
                     </View>
 
                     {/* Expense / Income title */}
@@ -504,17 +561,23 @@ export const ActionModal: React.FC<ActionModalProps> = ({
                       <View style={styles.fieldGroup}>
                         <Text style={styles.label}>Hạng mục danh mục</Text>
                         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-                          {activeCategories.map((cat) => (
-                            <TouchableOpacity
-                              key={cat}
-                              onPress={() => setCategory(cat)}
-                              style={[styles.chip, category === cat && styles.chipActive]}
-                            >
-                              <Text style={[styles.chipText, category === cat && styles.chipTextActive]}>
-                                {cat}
-                              </Text>
-                            </TouchableOpacity>
-                          ))}
+                          {activeCategories.map((cat) => {
+                            const hasBudget = budgetLimits.some((b) => b.category === cat && b.limit > 0);
+                            return (
+                              <TouchableOpacity
+                                key={cat}
+                                onPress={() => setCategory(cat)}
+                                style={[styles.chip, category === cat && styles.chipActive]}
+                              >
+                                {hasBudget && (
+                                  <Target size={12} color={category === cat ? '#FFFFFF' : '#056839'} style={{ marginRight: 4 }} />
+                                )}
+                                <Text style={[styles.chipText, category === cat && styles.chipTextActive]}>
+                                  {cat}
+                                </Text>
+                              </TouchableOpacity>
+                            );
+                          })}
                         </ScrollView>
                       </View>
                     )}
@@ -854,5 +917,24 @@ const styles = StyleSheet.create({
   typeToggleTextActive: {
     color: '#FFFFFF',
     fontWeight: '800',
+  },
+  balanceHint: {
+    marginTop: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  balanceHintOk: {
+    backgroundColor: '#ECFDF5',
+    borderColor: '#A7F3D0',
+  },
+  balanceHintDanger: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
+  },
+  balanceHintText: {
+    fontSize: 12,
+    fontWeight: '600',
   },
 });

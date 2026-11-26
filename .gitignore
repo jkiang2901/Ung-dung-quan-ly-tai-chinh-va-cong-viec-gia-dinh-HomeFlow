@@ -31,3 +31,8 @@ web-build/
 .env
 .env*.local
 server/.env
+
+# SQLite Temp Files
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm

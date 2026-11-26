@@ -1,24 +1,35 @@
 import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
-import { Target } from 'lucide-react-native';
+import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { Target, SlidersHorizontal } from 'lucide-react-native';
 
 interface BudgetProgressProps {
   spent: number;
   totalBudget: number;
+  onOpenBudgetLimits?: () => void;
 }
 
-export const BudgetProgress: React.FC<BudgetProgressProps> = ({ spent, totalBudget }) => {
-  const percentage = Math.round((spent / totalBudget) * 100);
-  const remaining = totalBudget - spent;
+export const BudgetProgress: React.FC<BudgetProgressProps> = ({ spent, totalBudget, onOpenBudgetLimits }) => {
+  // Tránh chia cho 0 khi chưa cài hạn mức ngân sách
+  const hasBudget = totalBudget > 0;
+  const percentage = hasBudget ? Math.min(Math.round((spent / totalBudget) * 100), 100) : 0;
+  const remaining = hasBudget ? totalBudget - spent : 0;
 
   const formatShort = (val: number) => {
-    return (val / 1000000).toFixed(2) + 'M';
+    return (val / 1_000_000).toFixed(2) + 'M';
   };
 
   const formatFull = (val: number) => val.toLocaleString('vi-VN');
 
+  // Màu thanh tiến trình: xanh < 80%, vàng 80-99%, đỏ >= 100%
+  const barColor = percentage >= 100 ? '#EF4444' : percentage >= 80 ? '#F59E0B' : '#056839';
+  const remainingColor = remaining < 0 ? '#EF4444' : '#334155';
+
   return (
-    <View style={styles.container}>
+    <TouchableOpacity
+      activeOpacity={onOpenBudgetLimits ? 0.85 : 1}
+      onPress={onOpenBudgetLimits}
+      style={styles.container}
+    >
       {/* Header */}
       <View style={styles.header}>
         <View style={styles.titleRow}>
@@ -27,29 +38,59 @@ export const BudgetProgress: React.FC<BudgetProgressProps> = ({ spent, totalBudg
           </View>
           <Text style={styles.title}>Tiến độ ngân sách chi tiêu</Text>
         </View>
-        <Text style={styles.amountText}>
-          {formatShort(spent)} / {formatShort(totalBudget)} đ
-        </Text>
+
+        <View style={styles.headerRight}>
+          <Text style={styles.amountText}>
+            {formatShort(spent)} / {hasBudget ? formatShort(totalBudget) : '---'} đ
+          </Text>
+          {onOpenBudgetLimits && (
+            <TouchableOpacity
+              onPress={onOpenBudgetLimits}
+              activeOpacity={0.7}
+              style={styles.headerSettingBtn}
+            >
+              <SlidersHorizontal size={13} color="#056839" />
+              <Text style={styles.headerSettingText}>
+                {hasBudget ? 'Cài đặt' : '+ Cài hạn mức'}
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
       </View>
 
-      {/* Progress Bar Container */}
+      {/* Progress Bar */}
       <View style={styles.progressBarBackground}>
         <View
           style={[
             styles.progressBarFill,
-            { width: `${Math.min(percentage, 100)}%` },
+            { width: `${percentage}%`, backgroundColor: barColor },
           ]}
         />
       </View>
 
-      {/* Footer statistics */}
+      {/* Footer */}
       <View style={styles.footer}>
-        <Text style={styles.footerText}>Đã dùng {percentage}% tháng này</Text>
-        <Text style={styles.remainingText}>
-          Còn {formatFull(remaining)} đ
-        </Text>
+        {hasBudget ? (
+          <>
+            <Text style={styles.footerText}>
+              Đã dùng {percentage}% tháng này
+            </Text>
+            <Text style={[styles.remainingText, { color: remainingColor }]}>
+              Còn {formatFull(remaining)} đ
+            </Text>
+          </>
+        ) : (
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={onOpenBudgetLimits}
+            style={styles.emptyBudgetBtn}
+          >
+            <SlidersHorizontal size={14} color="#056839" />
+            <Text style={styles.emptyBudgetText}>Chưa cài hạn mức ngân sách • Bấm để cài đặt</Text>
+          </TouchableOpacity>
+        )}
       </View>
-    </View>
+    </TouchableOpacity>
   );
 };
 
@@ -73,6 +114,37 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 12,
+  },
+  headerRight: {
+    alignItems: 'flex-end',
+    gap: 4,
+  },
+  headerSettingBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#ECFDF5',
+    paddingVertical: 3,
+    paddingHorizontal: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+  },
+  headerSettingText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#056839',
+  },
+  emptyBudgetBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 4,
+  },
+  emptyBudgetText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#056839',
   },
   titleRow: {
     flexDirection: 'row',
@@ -103,7 +175,6 @@ const styles = StyleSheet.create({
     padding: 2,
   },
   progressBarFill: {
-    backgroundColor: '#056839',
     height: '100%',
     borderRadius: 4,
   },

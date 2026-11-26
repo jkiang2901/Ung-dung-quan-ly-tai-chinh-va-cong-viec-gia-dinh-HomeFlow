@@ -23,6 +23,7 @@
     "@react-native-community/datetimepicker": "8.2.0",
     "expo": "~52.0.35",
     "expo-status-bar": "^57.0.1",
+    "homeflow": "file:",
     "lucide-react-native": "^1.48.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

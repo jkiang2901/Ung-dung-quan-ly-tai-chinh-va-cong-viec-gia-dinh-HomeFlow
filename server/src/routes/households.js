@@ -133,10 +133,10 @@ router.get('/:id/members', requireAuth, async (req, res, next) => {
 });
 
 // @route   POST /api/households/:id/invitations
-// @desc    Mời thành viên qua email (Chỉ owner hoặc admin mới được mời)
+// @desc    Mời thành viên qua email hoặc tạo link mời (Chỉ owner hoặc admin mới được mời)
 router.post('/:id/invitations', requireAuth, async (req, res, next) => {
   try {
-    const householdId = req.params.id;
+    let householdId = req.params.id;
     const { invited_email, role = 'member' } = req.body;
 
     let targetEmail = '';
@@ -152,11 +152,24 @@ router.post('/:id/invitations', requireAuth, async (req, res, next) => {
     }
 
     // Kiểm tra quyền mời: Phải là owner hoặc admin
-    const myMembership = await HouseholdMember.findOne({
+    let myMembership = await HouseholdMember.findOne({
       household_id: householdId,
       user_id: req.user.id,
       status: 'active',
     });
+
+    // Nếu không tìm thấy membership theo householdId truyền vào (ví dụ 'default-household' hoặc id rỗng),
+    // tự động tìm household mà user này đang là owner hoặc admin
+    if (!myMembership) {
+      myMembership = await HouseholdMember.findOne({
+        user_id: req.user.id,
+        role: { $in: ['owner', 'admin'] },
+        status: 'active',
+      });
+      if (myMembership) {
+        householdId = myMembership.household_id;
+      }
+    }
 
     if (!myMembership || !['owner', 'admin'].includes(myMembership.role)) {
       return res.status(403).json({
@@ -421,7 +434,7 @@ router.get('/invitations/:token/info', async (req, res, next) => {
         household_name: household.name,
         currency: household.currency || 'VND',
         members_count: membersCount,
-        invited_by_name: inviter?.full_name || 'Chủ hộ',
+        invited_by_name: inviter?.display_name || inviter?.full_name || 'Chủ hộ',
         invited_email: invitation.invited_email || '',
         role: invitation.role,
         role_label:

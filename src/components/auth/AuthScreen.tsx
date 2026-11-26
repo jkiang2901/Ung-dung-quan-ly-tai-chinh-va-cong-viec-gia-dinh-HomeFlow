@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -22,18 +22,33 @@ import {
   CheckCircle2,
   ShieldCheck,
   KeyRound,
+  Users,
 } from 'lucide-react-native';
 import type { AuthUser, RoleType } from '../../types';
 import { api } from '../../services/api';
 
 export type AuthMode = 'login' | 'register' | 'forgot' | 'recover';
 
-interface AuthScreenProps {
-  onLoginSuccess: (user: AuthUser) => void;
+export interface InviteInfo {
+  household_name: string;
+  invited_by_name?: string;
+  role_label?: string;
 }
 
-export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
-  const [mode, setMode] = useState<AuthMode>('login');
+interface AuthScreenProps {
+  onLoginSuccess: (user: AuthUser) => void;
+  inviteInfo?: InviteInfo | null;
+}
+
+export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess, inviteInfo }) => {
+  const [mode, setMode] = useState<AuthMode>(inviteInfo ? 'register' : 'login');
+
+  // Nếu inviteInfo thay đổi từ null sang có giá trị, chuyển sang register
+  useEffect(() => {
+    if (inviteInfo) {
+      setMode('register');
+    }
+  }, [inviteInfo]);
 
   // Login form state
   const [loginEmail, setLoginEmail] = useState('');
@@ -216,6 +231,30 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
+        {/* Banner lời mời gia nhập gia đình */}
+        {inviteInfo && (
+          <View style={styles.inviteBanner}>
+            <View style={styles.inviteBannerIcon}>
+              <Users size={22} color="#056839" strokeWidth={2.2} />
+            </View>
+            <View style={styles.inviteBannerContent}>
+              <Text style={styles.inviteBannerTitle}>
+                🎉 Bạn được mời vào gia đình!
+              </Text>
+              <Text style={styles.inviteBannerDesc}>
+                <Text style={{ fontWeight: '700' }}>{inviteInfo.invited_by_name || 'Ai đó'}</Text>
+                {' '}đã mời bạn tham gia gia đình{' '}
+                <Text style={{ fontWeight: '700', color: '#056839' }}>"{inviteInfo.household_name}"</Text>
+                {inviteInfo.role_label ? ` với vai trò ${inviteInfo.role_label}` : ''}.
+              </Text>
+              <Text style={styles.inviteBannerHint}>
+                {mode === 'register'
+                  ? '👇 Tạo tài khoản để gia nhập ngay'
+                  : '👇 Đăng nhập để xác nhận tham gia'}
+              </Text>
+            </View>
+          </View>
+        )}
         {/* Brand Header */}
         <View style={styles.brandHero}>
           <View style={styles.logoBadge}>
@@ -622,6 +661,53 @@ const styles = StyleSheet.create({
     paddingBottom: 40,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  // === INVITE BANNER ===
+  inviteBanner: {
+    width: '100%',
+    maxWidth: 440,
+    flexDirection: 'row',
+    backgroundColor: '#ECFDF5',
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderColor: '#6EE7B7',
+    padding: 14,
+    marginBottom: 16,
+    gap: 12,
+    shadowColor: '#056839',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.12,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  inviteBannerIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: '#D1FAE5',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  inviteBannerContent: {
+    flex: 1,
+    gap: 4,
+  },
+  inviteBannerTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#065F46',
+  },
+  inviteBannerDesc: {
+    fontSize: 13,
+    color: '#047857',
+    lineHeight: 18,
+  },
+  inviteBannerHint: {
+    fontSize: 12,
+    color: '#059669',
+    fontWeight: '600',
+    marginTop: 2,
   },
   brandHero: {
     alignItems: 'center',
