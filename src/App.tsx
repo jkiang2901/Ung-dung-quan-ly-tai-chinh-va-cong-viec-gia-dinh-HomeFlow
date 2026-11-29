@@ -222,6 +222,7 @@ export function App() {
   const [isAcceptingInvite, setIsAcceptingInvite] = useState<boolean>(false);
 
   // Quỹ gia đình chung ĐỘC LẬP (Tách riêng khỏi danh sách ví cá nhân)
+  const [fundAccountId, setFundAccountId] = useState<string | null>(null);
   const [familyFundBalance, setFamilyFundBalance] = useState<number>(() => {
     if (typeof window !== 'undefined' && window.localStorage) {
       try {
@@ -248,8 +249,20 @@ export function App() {
     .filter((t) => t.type === 'contribution')
     .reduce((sum, t) => sum + Math.abs(t.amount || 0), 0);
 
+  const totalFundOutflows = transactions
+    .filter(
+      (t) =>
+        t.sourceWalletId === 'w-fund' ||
+        (fundAccountId && t.sourceWalletId === fundAccountId) ||
+        t.sourceWalletName?.toLowerCase().includes('quỹ gia đình')
+    )
+    .reduce((sum, t) => sum + Math.abs(t.amount || 0), 0);
+
   // Số dư hiển thị của Quỹ gia đình chung ĐỘC LẬP
-  const fundBalance = Math.max(familyFundBalance, totalContributions);
+  const fundBalance =
+    familyFundBalance > 0 || totalFundOutflows > 0
+      ? familyFundBalance
+      : Math.max(0, totalContributions - totalFundOutflows);
 
   // Số dư ví cá nhân: tính từ tổng số dư các ví cá nhân đang active
   const personalWallets = wallets.filter(
@@ -393,8 +406,11 @@ export function App() {
             acc.name?.toLowerCase().includes('quỹ') ||
             acc.name?.toLowerCase().includes('quy')
         );
-        if (fundAcc && fundAcc.balance > 0) {
-          setFamilyFundBalance((prev) => Math.max(prev, fundAcc.balance));
+        if (fundAcc) {
+          setFundAccountId(fundAcc.id);
+          if (fundAcc.balance !== undefined) {
+            setFamilyFundBalance(fundAcc.balance);
+          }
         }
       }
 
@@ -578,8 +594,18 @@ export function App() {
       return;
     }
 
-    const sourceW = wallets.find((w) => w.id === data.fromWalletId);
-    const destW = wallets.find((w) => w.id === data.toWalletId);
+    const virtualFundWallet: Wallet = {
+      id: fundAccountId || 'w-fund',
+      name: 'Quỹ gia đình chung',
+      type: 'Quỹ chung',
+      balance: fundBalance,
+      active: true,
+      owner: 'Gia đình',
+    };
+    const transferPool = [...wallets, virtualFundWallet];
+
+    const sourceW = transferPool.find((w) => w.id === data.fromWalletId);
+    const destW = transferPool.find((w) => w.id === data.toWalletId);
 
     if (!sourceW || !destW) {
       showToastMessage('Ví không hợp lệ.');
@@ -591,42 +617,86 @@ export function App() {
       return;
     }
 
-    try {
-      const res = await api.transactions.transfer({
-        from_account_id: sourceW.id,
-        to_account_id: destW.id,
-        amount: data.amount,
-        note: data.note,
-      });
+    const isSourceFund =
+      sourceW.id === 'w-fund' || sourceW.id === fundAccountId || sourceW.type === 'Quỹ chung';
+    const isDestFund =
+      destW.id === 'w-fund' || destW.id === fundAccountId || destW.type === 'Quỹ chung';
 
-      if (res.success) {
-        const fromBal = res.balances?.from_balance !== undefined ? res.balances.from_balance : sourceW.balance - data.amount;
-        const toBal = res.balances?.to_balance !== undefined ? res.balances.to_balance : destW.balance + data.amount;
-        setWallets((prev) =>
-          prev.map((w) => {
-            if (w.id === sourceW.id) return { ...w, balance: fromBal };
-            if (w.id === destW.id) return { ...w, balance: toBal };
-            return w;
-          })
-        );
-        await fetchBackendData();
-        showToastMessage(`✅ Đã chuyển ${data.amount.toLocaleString('vi-VN')} đ từ ${sourceW.name} đến ${destW.name}`);
-        return;
+    // Nếu cả 2 ví đều có ID thật trên backend -> gọi API transfer
+    if (sourceW.id !== 'w-fund' && destW.id !== 'w-fund') {
+      try {
+        const res = await api.transactions.transfer({
+          from_account_id: sourceW.id,
+          to_account_id: destW.id,
+          amount: data.amount,
+          note: data.note,
+        });
+
+        if (res.success) {
+          const fromBal = res.balances?.from_balance !== undefined ? res.balances.from_balance : sourceW.balance - data.amount;
+          const toBal = res.balances?.to_balance !== undefined ? res.balances.to_balance : destW.balance + data.amount;
+
+          if (isSourceFund) setFamilyFundBalance(fromBal);
+          if (isDestFund) setFamilyFundBalance(toBal);
+
+          setWallets((prev) =>
+            prev.map((w) => {
+              if (!isSourceFund && w.id === sourceW.id) return { ...w, balance: fromBal };
+              if (!isDestFund && w.id === destW.id) return { ...w, balance: toBal };
+              return w;
+            })
+          );
+          await fetchBackendData();
+          showToastMessage(`✅ Đã chuyển ${data.amount.toLocaleString('vi-VN')} đ từ ${sourceW.name} đến ${destW.name}`);
+          return;
+        }
+      } catch (err: any) {
+        console.warn('Lỗi chuyển tiền backend, chuyển local:', err);
       }
-    } catch (err: any) {
-      console.warn('Lỗi chuyển tiền backend, chuyển local:', err);
+    } else if (isSourceFund && !isDestFund) {
+      // Quỹ ảo -> ví cá nhân thật: ghi nhận giao dịch income vào ví đích trên backend
+      try {
+        await api.transactions.create({
+          account_id: destW.id,
+          amount: data.amount,
+          type: 'income',
+          category: 'Chuyển từ quỹ',
+          note: data.note || `Nhận chuyển từ Quỹ gia đình chung`,
+        });
+      } catch (err) {
+        console.warn('Lỗi đồng bộ chuyển từ quỹ lên backend:', err);
+      }
+    } else if (!isSourceFund && isDestFund) {
+      // Ví cá nhân thật -> quỹ ảo: ghi nhận giao dịch expense từ ví nguồn trên backend
+      try {
+        await api.transactions.create({
+          account_id: sourceW.id,
+          amount: data.amount,
+          type: 'expense',
+          category: 'Đóng góp quỹ',
+          note: data.note || `Chuyển vào Quỹ gia đình chung`,
+        });
+      } catch (err) {
+        console.warn('Lỗi đồng bộ chuyển vào quỹ lên backend:', err);
+      }
     }
 
-    // Fallback cập nhật local
+    // Cập nhật số dư local cho cả Quỹ chung và Ví cá nhân
+    if (isSourceFund) {
+      setFamilyFundBalance(Math.max(0, fundBalance - data.amount));
+    }
+    if (isDestFund) {
+      setFamilyFundBalance(fundBalance + data.amount);
+    }
+
     setWallets((prev) =>
       prev.map((w) => {
-        if (w.id === sourceW.id) return { ...w, balance: w.balance - data.amount };
-        if (w.id === destW.id) return { ...w, balance: w.balance + data.amount };
+        if (!isSourceFund && w.id === sourceW.id) return { ...w, balance: w.balance - data.amount };
+        if (!isDestFund && w.id === destW.id) return { ...w, balance: w.balance + data.amount };
         return w;
       })
     );
 
-    const isDestFund = destW.type === 'Quỹ chung' || destW.id === 'w-fund' || destW.name.toLowerCase().includes('quỹ');
     const localTx: Transaction = {
       id: `tx-${Date.now()}`,
       title: data.note || (isDestFund ? `Góp quỹ gia đình` : `Chuyển ví: ${sourceW.name} ➔ ${destW.name}`),
@@ -1100,18 +1170,25 @@ export function App() {
     walletId?: string;
     affectWallet?: boolean;
   }) => {
+    const isFundPayment = data.walletId === 'w-fund' || (fundAccountId && data.walletId === fundAccountId);
+    const isVirtualFund = data.walletId === 'w-fund';
+    const targetDebt = debts.find((d) => d.id === data.debtId);
+
     try {
       const res = await api.debts.pay(data.debtId, {
         amount: data.amount,
         note: data.note,
-        wallet_id: data.walletId,
-        affect_wallet: data.affectWallet,
+        wallet_id: isVirtualFund ? undefined : data.walletId,
+        affect_wallet: isVirtualFund ? false : data.affectWallet,
       });
 
       if (res.success && res.data) {
         const updated = mapBackendDebtToUi(res.data);
         setDebts((prev) => prev.map((d) => (d.id === data.debtId ? updated : d)));
-        if (data.affectWallet && data.walletId) {
+        if (data.affectWallet && isVirtualFund && targetDebt) {
+          const delta = targetDebt.type === 'lend' ? data.amount : -data.amount;
+          setFamilyFundBalance((prev) => Math.max(0, prev + delta));
+        } else if (data.affectWallet && data.walletId) {
           await fetchBackendData();
         }
         showToastMessage(`✅ Đã ghi nhận thanh toán ${data.amount.toLocaleString('vi-VN')} đ!`);
@@ -1123,7 +1200,6 @@ export function App() {
 
     // Local fallback
     const targetWallet = wallets.find((w) => w.id === data.walletId);
-    const targetDebt = debts.find((d) => d.id === data.debtId);
 
     setDebts((prev) =>
       prev.map((d) => {
@@ -1140,11 +1216,15 @@ export function App() {
       })
     );
 
-    if (data.affectWallet && targetWallet && targetDebt) {
+    if (data.affectWallet && targetDebt) {
       const balanceChange = targetDebt.type === 'lend' ? data.amount : -data.amount;
-      setWallets((prev) =>
-        prev.map((w) => (w.id === targetWallet.id ? { ...w, balance: w.balance + balanceChange } : w))
-      );
+      if (isFundPayment) {
+        setFamilyFundBalance((prev) => Math.max(0, prev + balanceChange));
+      } else if (targetWallet) {
+        setWallets((prev) =>
+          prev.map((w) => (w.id === targetWallet.id ? { ...w, balance: w.balance + balanceChange } : w))
+        );
+      }
     }
 
     showToastMessage(`✅ Đã thanh toán ${data.amount.toLocaleString('vi-VN')} đ`);
@@ -1236,6 +1316,9 @@ export function App() {
           <DebtsTab
             debts={debts}
             wallets={wallets}
+            userRole={userRole}
+            fundBalance={fundBalance}
+            fundWalletId={fundAccountId}
             onAddDebt={handleAddDebt}
             onPayDebt={handlePayDebt}
             onDeleteDebt={handleDeleteDebt}
@@ -1342,6 +1425,8 @@ export function App() {
           <ActionModal
             type={actionModalType}
             wallets={wallets}
+            fundBalance={fundBalance}
+            fundWalletId={fundAccountId}
             userRole={userRole}
             defaultWalletId={userPreferences.defaultWalletId}
             budgetLimits={budgetLimits}

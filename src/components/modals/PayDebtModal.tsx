@@ -10,12 +10,15 @@ import {
   TouchableWithoutFeedback,
 } from 'react-native';
 import { X, CheckCircle2, ShieldAlert } from 'lucide-react-native';
-import type { DebtItem, Wallet } from '../../types';
+import type { DebtItem, Wallet, RoleType } from '../../types';
 
 interface PayDebtModalProps {
   visible: boolean;
   debt: DebtItem | null;
   wallets: Wallet[];
+  userRole?: RoleType;
+  fundBalance?: number;
+  fundWalletId?: string | null;
   onClose: () => void;
   onSubmit: (data: {
     debtId: string;
@@ -30,6 +33,9 @@ export const PayDebtModal: React.FC<PayDebtModalProps> = ({
   visible,
   debt,
   wallets,
+  userRole = 'MEMBER',
+  fundBalance = 0,
+  fundWalletId,
   onClose,
   onSubmit,
 }) => {
@@ -39,6 +45,29 @@ export const PayDebtModal: React.FC<PayDebtModalProps> = ({
   const [affectWallet, setAffectWallet] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const activeWallets = React.useMemo(() => {
+    const personal = wallets.filter((w) => w.active);
+    if (userRole === 'OWNER') {
+      const hasFund = personal.some(
+        (w) => w.type === 'Quỹ chung' || w.id === 'w-fund' || w.id === fundWalletId
+      );
+      if (!hasFund) {
+        return [
+          ...personal,
+          {
+            id: fundWalletId || 'w-fund',
+            name: 'Quỹ gia đình chung',
+            type: 'Quỹ chung' as const,
+            balance: fundBalance,
+            active: true,
+            owner: 'Gia đình',
+          },
+        ];
+      }
+    }
+    return personal;
+  }, [wallets, userRole, fundBalance, fundWalletId]);
+
   useEffect(() => {
     if (debt) {
       setPayAmount(debt.remainingAmount.toLocaleString('vi-VN'));
@@ -46,6 +75,12 @@ export const PayDebtModal: React.FC<PayDebtModalProps> = ({
       setErrorMsg(null);
     }
   }, [debt]);
+
+  useEffect(() => {
+    if (visible && activeWallets.length > 0 && !activeWallets.some((w) => w.id === walletId)) {
+      setWalletId(activeWallets[0].id);
+    }
+  }, [visible, activeWallets, walletId]);
 
   if (!visible || !debt) return null;
 
@@ -74,6 +109,16 @@ export const PayDebtModal: React.FC<PayDebtModalProps> = ({
       return;
     }
 
+    if (!isLend && affectWallet && walletId) {
+      const selectedW = activeWallets.find((w) => w.id === walletId);
+      if (selectedW && selectedW.balance < numAmount) {
+        setErrorMsg(
+          `Không đủ tiền trong "${selectedW.name}"! Hiện có ${selectedW.balance.toLocaleString('vi-VN')} đ.`
+        );
+        return;
+      }
+    }
+
     onSubmit({
       debtId: debt.id,
       amount: numAmount,
@@ -85,7 +130,6 @@ export const PayDebtModal: React.FC<PayDebtModalProps> = ({
     onClose();
   };
 
-  const activeWallets = wallets.filter((w) => w.active);
   const isLend = debt.type === 'lend';
 
   return (

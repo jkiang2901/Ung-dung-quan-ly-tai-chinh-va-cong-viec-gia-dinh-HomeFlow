@@ -24,7 +24,7 @@ import {
   Wallet as WalletIcon,
   Phone,
 } from 'lucide-react-native';
-import type { DebtItem, Wallet, DebtType } from '../../types';
+import type { DebtItem, Wallet, DebtType, RoleType } from '../../types';
 import { useTheme } from '../../context/ThemeContext';
 import { AddDebtModal } from '../modals/AddDebtModal';
 import { PayDebtModal } from '../modals/PayDebtModal';
@@ -32,6 +32,9 @@ import { PayDebtModal } from '../modals/PayDebtModal';
 interface DebtsTabProps {
   debts: DebtItem[];
   wallets: Wallet[];
+  userRole?: RoleType;
+  fundBalance?: number;
+  fundWalletId?: string | null;
   onAddDebt: (data: {
     type: DebtType;
     personName: string;
@@ -57,6 +60,9 @@ interface DebtsTabProps {
 export const DebtsTab: React.FC<DebtsTabProps> = ({
   debts,
   wallets,
+  userRole = 'MEMBER',
+  fundBalance = 0,
+  fundWalletId,
   onAddDebt,
   onPayDebt,
   onDeleteDebt,
@@ -493,6 +499,9 @@ export const DebtsTab: React.FC<DebtsTabProps> = ({
         visible={payTargetDebt !== null}
         debt={payTargetDebt}
         wallets={wallets}
+        userRole={userRole}
+        fundBalance={fundBalance}
+        fundWalletId={fundWalletId}
         onClose={() => setPayTargetDebt(null)}
         onSubmit={onPayDebt}
       />

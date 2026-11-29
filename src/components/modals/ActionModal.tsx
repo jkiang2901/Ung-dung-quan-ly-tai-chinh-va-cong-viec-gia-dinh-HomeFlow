@@ -28,6 +28,8 @@ export type ModalType = 'deposit' | 'expense' | 'income' | 'transfer' | 'qr' | '
 interface ActionModalProps {
   type: ModalType;
   wallets?: Wallet[];
+  fundBalance?: number;
+  fundWalletId?: string | null;
   userRole?: RoleType;
   defaultWalletId?: string;
   budgetLimits?: CategoryBudget[];
@@ -57,6 +59,8 @@ const formatDateTimeValue = (date: Date) => {
 export const ActionModal: React.FC<ActionModalProps> = ({
   type,
   wallets = [],
+  fundBalance,
+  fundWalletId,
   userRole = 'OWNER',
   defaultWalletId,
   budgetLimits = [],
@@ -67,6 +71,23 @@ export const ActionModal: React.FC<ActionModalProps> = ({
   onSubmitTransfer,
 }) => {
   const activeWallets = wallets.filter((w) => w.active);
+  const transferWallets: Wallet[] = React.useMemo(() => {
+    const hasFund = activeWallets.some(
+      (w) => w.type === 'Quỹ chung' || w.id === 'w-fund' || (fundWalletId && w.id === fundWalletId)
+    );
+    if (hasFund || fundBalance === undefined) return activeWallets;
+    return [
+      {
+        id: fundWalletId || 'w-fund',
+        name: 'Quỹ gia đình chung',
+        type: 'Quỹ chung',
+        balance: fundBalance,
+        active: true,
+        owner: 'Gia đình',
+      },
+      ...activeWallets,
+    ];
+  }, [activeWallets, fundBalance, fundWalletId]);
   const [amount, setAmount] = useState<string>('');
   const [title, setTitle] = useState<string>('');
   const [category, setCategory] = useState<string>('Ăn uống');
@@ -218,7 +239,7 @@ export const ActionModal: React.FC<ActionModalProps> = ({
         return;
       }
 
-      const sourceW = activeWallets.find((w) => w.id === fromWalletId);
+      const sourceW = transferWallets.find((w) => w.id === fromWalletId);
       if (!sourceW) {
         setErrorMsg('Ví nguồn không hợp lệ.');
         return;
@@ -427,7 +448,7 @@ export const ActionModal: React.FC<ActionModalProps> = ({
                         if (type === 'deposit') {
                           sourceWallet = activeWallets.find((w) => w.id === depositSourceId);
                         } else if (type === 'transfer') {
-                          sourceWallet = activeWallets.find((w) => w.id === fromWalletId);
+                          sourceWallet = transferWallets.find((w) => w.id === fromWalletId);
                         } else if ((type === 'expense' || type === 'quick_add') && transactionSubtype !== 'income') {
                           sourceWallet = activeWallets.find((w) => w.id === fromWalletId);
                         }
@@ -526,7 +547,7 @@ export const ActionModal: React.FC<ActionModalProps> = ({
                       <View style={styles.fieldGroup}>
                         <Text style={styles.label}>Từ ví (Ví nguồn)</Text>
                         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-                          {activeWallets.map((w) => (
+                          {transferWallets.map((w) => (
                             <TouchableOpacity
                               key={`from-${w.id}`}
                               onPress={() => setFromWalletId(w.id)}
@@ -541,7 +562,7 @@ export const ActionModal: React.FC<ActionModalProps> = ({
 
                         <Text style={[styles.label, { marginTop: 10 }]}>Đến ví (Ví đích)</Text>
                         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-                          {activeWallets.map((w) => (
+                          {transferWallets.map((w) => (
                             <TouchableOpacity
                               key={`to-${w.id}`}
                               onPress={() => setToWalletId(w.id)}

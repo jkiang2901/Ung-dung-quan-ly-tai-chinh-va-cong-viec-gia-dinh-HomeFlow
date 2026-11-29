@@ -37,8 +37,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   const [localTodayTasks, setLocalTodayTasks] = useState<HouseholdTask[]>(tasks || []);
   const [localUpcomingTasks, setLocalUpcomingTasks] = useState<HouseholdTask[]>([]);
   const [internalShowModal, setInternalShowModal] = useState(false);
-  const isCreateModalOpen =
-    externalShowCreateModal !== undefined ? externalShowCreateModal : internalShowModal;
+  const isCreateModalOpen = Boolean(externalShowCreateModal) || internalShowModal;
 
   const handleOpenCreateModal = () => {
     setInternalShowModal(true);
