@@ -73,10 +73,6 @@ export const WalletModal: React.FC<WalletModalProps> = ({
 
   const handleSubmit = () => {
     setError(null);
-    if (userRole === 'VIEWER') {
-      setError('Tài khoản Trẻ Em chỉ có quyền xem, không thể chỉnh sửa ví.');
-      return;
-    }
 
     const trimmedName = name.trim();
     if (!trimmedName) {
@@ -118,10 +114,6 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   };
 
   const handleDeleteOrDisable = () => {
-    if (userRole === 'VIEWER') {
-      setError('Tài khoản Trẻ Em không có quyền xóa hoặc vô hiệu hóa ví.');
-      return;
-    }
     if (!wallet) return;
 
     if (hasTransactions) {

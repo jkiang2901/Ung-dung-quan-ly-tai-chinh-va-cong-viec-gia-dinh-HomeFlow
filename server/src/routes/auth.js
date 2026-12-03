@@ -21,7 +21,11 @@ const generateToken = (userId, email) => {
 // @desc    Đăng ký tài khoản mới (lưu vào bảng profiles)
 router.post('/register', async (req, res, next) => {
   try {
-    const { email, password, display_name, avatar_url, timezone, phone } = req.body;
+    const { email, password, display_name, avatar_url, timezone, phone, role } = req.body;
+    const allowedRoles = ['owner', 'admin', 'member', 'viewer'];
+    const normalizedRole = typeof role === 'string' && allowedRoles.includes(role.toLowerCase())
+      ? role.toLowerCase()
+      : 'owner';
 
     if (!email || !password || !display_name) {
       return res.status(400).json({
@@ -54,6 +58,7 @@ router.post('/register', async (req, res, next) => {
       display_name: display_name.trim(),
       avatar_url: avatar_url || null,
       phone: phone ? phone.trim() : null,
+      role: normalizedRole,
       timezone: timezone || 'Asia/Ho_Chi_Minh',
     });
 

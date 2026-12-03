@@ -71,13 +71,13 @@ export const TodayTasks: React.FC<TodayTasksProps> = ({ tasks, onToggleTask, onV
                 </Text>
 
                 <View style={styles.metaRow}>
-                  {task.time && (
+                  {Boolean(task.time) && (
                     <View style={styles.timeBadge}>
                       <Clock size={12} color="#EA580C" />
                       <Text style={styles.timeText}>{task.time}</Text>
                     </View>
                   )}
-                  {task.amount && (
+                  {Boolean(task.amount && task.amount > 0) && (
                     <View style={styles.amountBadge}>
                       <Text style={styles.amountText}>
                         💵 {formatMoney(task.amount)} đ
@@ -86,7 +86,7 @@ export const TodayTasks: React.FC<TodayTasksProps> = ({ tasks, onToggleTask, onV
                   )}
 
                   <View style={styles.assignedRow}>
-                    {task.avatarUrl && (
+                    {Boolean(task.avatarUrl) && (
                       <Image
                         source={{ uri: task.avatarUrl }}
                         style={styles.assignedAvatar}
@@ -99,7 +99,7 @@ export const TodayTasks: React.FC<TodayTasksProps> = ({ tasks, onToggleTask, onV
             </View>
 
             {/* Tag Badge */}
-            {task.tag && (
+            {Boolean(task.tag) && (
               <View
                 style={[
                   styles.tagBadge,

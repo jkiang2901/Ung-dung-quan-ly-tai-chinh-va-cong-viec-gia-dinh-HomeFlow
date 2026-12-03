@@ -274,7 +274,7 @@ export const StatementModal: React.FC<StatementModalProps> = ({
                               </Text>
                             )}
 
-                            {tx.note && <Text style={styles.txNote}>📝 {tx.note}</Text>}
+                            {Boolean(tx.note) && <Text style={styles.txNote}>📝 {tx.note}</Text>}
                           </View>
                         </View>
 

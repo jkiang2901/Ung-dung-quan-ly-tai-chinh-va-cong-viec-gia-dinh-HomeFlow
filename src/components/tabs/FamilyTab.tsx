@@ -54,10 +54,10 @@ export const FamilyTab: React.FC<FamilyTabProps> = ({
                 <Image source={{ uri: m.avatar }} style={styles.avatar} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.memberName}>{m.name}</Text>
-                  {m.email && <Text style={styles.memberEmail}>{m.email}</Text>}
+                  {Boolean(m.email) && <Text style={styles.memberEmail}>{m.email}</Text>}
                   <View style={styles.roleRow}>
                     <ShieldCheck size={14} color="#056839" />
-                    <Text style={styles.roleText}>{m.roleLabel || (m.role === 'OWNER' ? 'Chủ Hộ Gia Đình' : m.role === 'MEMBER' ? 'Thành Viên Gia Đình' : 'Trẻ Em')}</Text>
+                    <Text style={styles.roleText}>{m.roleLabel || (m.role === 'OWNER' ? 'Chủ Hộ Gia Đình' : 'Thành Viên Gia Đình')}</Text>
                   </View>
                 </View>
               </View>
@@ -68,11 +68,7 @@ export const FamilyTab: React.FC<FamilyTabProps> = ({
                     styles.roleBadge,
                     {
                       backgroundColor:
-                        m.role === 'OWNER'
-                          ? '#ECFDF5'
-                          : m.role === 'MEMBER'
-                          ? '#EFF6FF'
-                          : '#FEF3C7',
+                        m.role === 'OWNER' ? '#ECFDF5' : '#EFF6FF',
                     },
                   ]}
                 >
@@ -80,20 +76,11 @@ export const FamilyTab: React.FC<FamilyTabProps> = ({
                     style={[
                       styles.roleBadgeText,
                       {
-                        color:
-                          m.role === 'OWNER'
-                            ? '#056839'
-                            : m.role === 'MEMBER'
-                            ? '#2563EB'
-                            : '#D97706',
+                        color: m.role === 'OWNER' ? '#056839' : '#2563EB',
                       },
                     ]}
                   >
-                    {m.role === 'OWNER'
-                      ? 'Chủ Hộ Gia Đình'
-                      : m.role === 'MEMBER'
-                      ? 'Thành Viên Gia Đình'
-                      : 'Trẻ Em'}
+                    {m.role === 'OWNER' ? 'Chủ Hộ Gia Đình' : 'Thành Viên Gia Đình'}
                   </Text>
                 </View>
               </View>
@@ -113,9 +100,6 @@ export const FamilyTab: React.FC<FamilyTabProps> = ({
         </Text>
         <Text style={styles.infoBullet}>
           • <Text style={{ fontWeight: '800', color: '#2563EB' }}>Thành Viên Gia Đình</Text>: Được xem ví, tạo thu chi, thực hiện chuyển tiền nếu được cấp quyền. Không quản lý ví hay phân quyền.
-        </Text>
-        <Text style={styles.infoBullet}>
-          • <Text style={{ fontWeight: '800', color: '#D97706' }}>Trẻ Em</Text>: Chỉ xem thông tin ví và sao kê. Không thể tạo hay chỉnh sửa bất kỳ ví hay giao dịch nào.
         </Text>
       </View>
     </ScrollView>

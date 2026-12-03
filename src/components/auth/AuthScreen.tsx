@@ -24,7 +24,7 @@ import {
   KeyRound,
   Users,
 } from 'lucide-react-native';
-import type { AuthUser, RoleType } from '../../types';
+import { getRoleLabel, type AuthUser, type RoleType } from '../../types';
 import { api } from '../../services/api';
 
 export type AuthMode = 'login' | 'register' | 'forgot' | 'recover';
@@ -60,7 +60,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess, inviteIn
   const [regName, setRegName] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regPhone, setRegPhone] = useState('');
-  const [regRole, setRegRole] = useState('Bố (Chủ hộ)');
+  const [regRole, setRegRole] = useState(
+    inviteInfo?.role_label && ['Chủ Hộ Gia Đình', 'Thành Viên Gia Đình'].includes(inviteInfo.role_label)
+      ? inviteInfo.role_label
+      : 'Chủ Hộ Gia Đình'
+  );
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
   const [showRegPassword, setShowRegPassword] = useState(false);
@@ -109,13 +113,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess, inviteIn
 
       api.setToken(res.token);
 
+      const backendRoleRaw = res.user.role?.toUpperCase();
+      const backendRole: RoleType = backendRoleRaw === 'OWNER' ? 'OWNER' : backendRoleRaw === 'MEMBER' || backendRoleRaw === 'ADMIN' || backendRoleRaw === 'VIEWER' ? 'MEMBER' : 'OWNER';
       const userToLogin: AuthUser = {
         id: res.user.id,
         name: res.user.display_name,
         email: res.user.email,
         phone: res.user.phone || undefined,
-        role: 'OWNER',
-        roleLabel: 'Chủ Hộ Gia Đình',
+        role: backendRole,
+        roleLabel: getRoleLabel(backendRole),
         avatar: res.user.avatar_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=250',
         personalBalance: 0,
       };
@@ -150,15 +156,19 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess, inviteIn
 
     setLoading(true);
     try {
+      const role: RoleType = regRole.includes('Chủ Hộ') || regRole.includes('Bố')
+        ? 'OWNER'
+        : 'MEMBER';
+
       const res = await api.auth.register({
         email: regEmail.trim(),
         password: regPassword,
         display_name: regName.trim(),
+        phone: regPhone.trim() || undefined,
+        role: role.toLowerCase(),
       });
 
       api.setToken(res.token);
-
-      const role: RoleType = regRole.includes('Chủ Hộ') || regRole.includes('Bố') ? 'OWNER' : regRole.includes('Trẻ') ? 'VIEWER' : 'MEMBER';
 
       const newUser: AuthUser = {
         id: res.user.id,
@@ -166,7 +176,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess, inviteIn
         email: res.user.email,
         phone: regPhone.trim() || undefined,
         role,
-        roleLabel: regRole,
+        roleLabel: getRoleLabel(role),
         avatar: res.user.avatar_url || 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&q=80&w=250',
         personalBalance: 0,
       };
@@ -212,14 +222,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess, inviteIn
 
     setSuccessMessage('Đặt lại mật khẩu thành công! Hãy đăng nhập lại.');
     setTimeout(() => {
-      setLoginEmail(forgotEmail || 'minh.nguyen@homeflow.vn');
+      if (forgotEmail.trim()) setLoginEmail(forgotEmail.trim());
       setLoginPassword(newPassword);
       setMode('login');
       clearMessages();
     }, 1200);
   };
 
-  const roles = ['Chủ Hộ Gia Đình', 'Thành Viên Gia Đình', 'Trẻ Em'];
+  const roles = ['Chủ Hộ Gia Đình', 'Thành Viên Gia Đình'];
 
   return (
     <KeyboardAvoidingView

@@ -118,31 +118,41 @@ export const ActionModal: React.FC<ActionModalProps> = ({
     defaultPersonalWallet ? defaultPersonalWallet.id : (activeWallets[0]?.id || '')
   );
 
-  // Tự động chọn ví hợp lệ khi danh sách ví thay đổi hoặc defaultWalletId thay đổi
+  // Khởi tạo ví mặc định khi mở modal hoặc đổi loại thao tác
   useEffect(() => {
-    if (activeWallets.length > 0) {
-      if (defaultWalletId && activeWallets.some((w) => w.id === defaultWalletId)) {
-        setFromWalletId(defaultWalletId);
-      } else {
-        const isValid = activeWallets.some((w) => w.id === fromWalletId);
-        if (!isValid) {
-          const realWallet = activeWallets.find((w) => !w.id.startsWith('w-'));
-          setFromWalletId(realWallet ? realWallet.id : activeWallets[0].id);
-        }
-      }
+    if (!type) return;
+    const pool = type === 'transfer' ? transferWallets : activeWallets;
+    if (pool.length > 0) {
+      const preferredFrom =
+        defaultWalletId && pool.some((w) => w.id === defaultWalletId)
+          ? defaultWalletId
+          : (pool.find((w) => !w.id.startsWith('w-'))?.id || pool[0].id);
 
-      // Đảm bảo depositSourceId luôn là ví cá nhân (không phải Quỹ chung)
+      setFromWalletId((prev) => (pool.some((w) => w.id === prev) ? prev : preferredFrom));
+
+      if (type === 'transfer') {
+        setToWalletId((prev) => {
+          if (pool.some((w) => w.id === prev)) return prev;
+          return pool.find((w) => w.id !== preferredFrom)?.id || pool[0].id;
+        });
+      }
+    }
+
+    if (activeWallets.length > 0) {
       const validPersonal = activeWallets.find(
         (w) => w.type !== 'Quỹ chung' && !w.name.toLowerCase().includes('quỹ') && !w.name.toLowerCase().includes('quy')
       );
       if (validPersonal) {
-        const currentDepositW = activeWallets.find((w) => w.id === depositSourceId);
-        if (!currentDepositW || currentDepositW.type === 'Quỹ chung' || currentDepositW.name.toLowerCase().includes('quỹ')) {
-          setDepositSourceId(validPersonal.id);
-        }
+        setDepositSourceId((prev) => {
+          const currentDepositW = activeWallets.find((w) => w.id === prev);
+          if (!currentDepositW || currentDepositW.type === 'Quỹ chung' || currentDepositW.name.toLowerCase().includes('quỹ')) {
+            return validPersonal.id;
+          }
+          return prev;
+        });
       }
     }
-  }, [activeWallets, defaultWalletId, fromWalletId, depositSourceId]);
+  }, [type, activeWallets, transferWallets, defaultWalletId]);
 
   const [note, setNote] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -159,11 +169,6 @@ export const ActionModal: React.FC<ActionModalProps> = ({
 
   const handleSubmit = () => {
     setErrorMsg(null);
-
-    if (userRole === 'VIEWER') {
-      setErrorMsg('Tài khoản Trẻ Em không có quyền thực hiện giao dịch.');
-      return;
-    }
 
     const numAmount = parseFloat(amount.replace(/\D/g, '')) || 0;
     if (numAmount <= 0) {

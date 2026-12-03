@@ -63,7 +63,7 @@ router.get('/', requireAuth, async (req, res, next) => {
       const member = await HouseholdMember.create({
         household_id: defaultHh.id,
         user_id: req.user.id,
-        role: 'owner',
+        role: userProfile?.role || 'owner',
         status: 'active',
       });
       userMemberships = [member];
@@ -71,35 +71,42 @@ router.get('/', requireAuth, async (req, res, next) => {
 
     const allowedHouseholdIds = userMemberships.map((m) => m.household_id);
 
-    // 2. Đảm bảo và Hợp nhất chỉ có DUY NHẤT 1 ví "Quỹ gia đình chung" trong bảng accounts
+    // 2. Đảm bảo và Hợp nhất chỉ có DUY NHẤT 1 ví "Quỹ gia đình chung" trong phạm vi từng gia đình
     for (const hhId of allowedHouseholdIds) {
       const fundAccounts = await Account.find({
         $or: [
           { household_id: hhId },
-          { name: /quỹ/i },
-          { name: /quy/i },
-          { owner_user_id: req.user.id, name: /quỹ gia đình chung/i },
+          { household_id: null, owner_user_id: req.user.id, name: /quỹ|quy/i },
         ],
       }).sort({ created_at: 1 });
 
       if (fundAccounts.length > 1) {
-        // Giữ lại 1 ví chính thức
-        const mainFund = fundAccounts.find((a) => a.household_id === hhId) || fundAccounts[0];
+        // Giữ lại 1 ví chính thức (ưu tiên ví chưa bị ẩn hoặc ví cũ nhất có giao dịch)
+        const mainFund = fundAccounts.find((a) => a.household_id === hhId && !a.is_archived) ||
+          fundAccounts.find((a) => a.household_id === hhId) ||
+          fundAccounts[0];
         mainFund.household_id = hhId;
         mainFund.owner_user_id = null;
         mainFund.name = 'Quỹ gia đình chung';
         mainFund.type = 'bank';
+        mainFund.is_archived = false;
         await mainFund.save();
 
         // Chuyển toàn bộ giao dịch từ các ví trùng lặp về ví chính, rồi xóa các ví thừa
+        let extraInitial = 0;
         for (const dup of fundAccounts) {
           if (dup.id !== mainFund.id) {
+            extraInitial += Number(dup.initial_balance) || 0;
             await Transaction.updateMany(
               { account_id: dup.id },
               { $set: { account_id: mainFund.id, household_id: hhId } }
             );
             await Account.deleteOne({ id: dup.id });
           }
+        }
+        if (extraInitial !== 0) {
+          mainFund.initial_balance = (Number(mainFund.initial_balance) || 0) + extraInitial;
+          await mainFund.save();
         }
       } else if (fundAccounts.length === 1) {
         const mainFund = fundAccounts[0];
@@ -114,6 +121,10 @@ router.get('/', requireAuth, async (req, res, next) => {
         }
         if (mainFund.name !== 'Quỹ gia đình chung') {
           mainFund.name = 'Quỹ gia đình chung';
+          needSave = true;
+        }
+        if (mainFund.is_archived) {
+          mainFund.is_archived = false;
           needSave = true;
         }
         if (needSave) {
@@ -157,12 +168,10 @@ router.get('/', requireAuth, async (req, res, next) => {
       }
       filter.household_id = household_id;
     } else {
-      // Mặc định lấy ví cá nhân của user hoặc ví gia đình mà user tham gia, hoặc ví quỹ gia đình chung
+      // Mặc định lấy ví cá nhân của user hoặc ví của gia đình mà user tham gia
       filter.$or = [
         { owner_user_id: req.user.id },
         { household_id: { $in: allowedHouseholdIds } },
-        { name: /quỹ/i },
-        { name: /quy/i },
       ];
     }
 

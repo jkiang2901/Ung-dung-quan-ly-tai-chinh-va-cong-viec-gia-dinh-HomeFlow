@@ -1,11 +1,16 @@
 import React from 'react';
 import { View, Text, Image, StyleSheet } from 'react-native';
+import type { FamilyMember } from '../types';
 
 interface GreetingProps {
   userName?: string;
+  members?: FamilyMember[];
 }
 
-export const Greeting: React.FC<GreetingProps> = ({ userName = 'bạn' }) => {
+export const Greeting: React.FC<GreetingProps> = ({ userName = 'bạn', members = [] }) => {
+  const previewMembers = members.filter((m) => Boolean(m.avatar)).slice(0, 2);
+  const extraCount = Math.max(0, members.length - previewMembers.length);
+
   return (
     <View style={styles.container}>
       <View>
@@ -14,20 +19,28 @@ export const Greeting: React.FC<GreetingProps> = ({ userName = 'bạn' }) => {
         </Text>
       </View>
 
-      {/* Pill with family photos preview */}
-      <View style={styles.pillContainer}>
-        <Image
-          source={{ uri: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&q=80&w=120' }}
-          style={styles.avatar}
-        />
-        <Image
-          source={{ uri: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=120' }}
-          style={[styles.avatar, styles.avatarOverlap]}
-        />
-        <View style={styles.tagBadge}>
-          <Text style={styles.tagText}>+1</Text>
+      {/* Pill with real family members preview */}
+      {members.length > 0 && (
+        <View style={styles.pillContainer}>
+          {previewMembers.map((m, idx) => (
+            <Image
+              key={m.id}
+              source={{ uri: m.avatar }}
+              style={[styles.avatar, idx > 0 && styles.avatarOverlap]}
+            />
+          ))}
+          {extraCount > 0 && (
+            <View style={styles.tagBadge}>
+              <Text style={styles.tagText}>+{extraCount}</Text>
+            </View>
+          )}
+          {extraCount === 0 && (
+            <View style={styles.tagBadge}>
+              <Text style={styles.tagText}>{members.length} TV</Text>
+            </View>
+          )}
         </View>
-      </View>
+      )}
     </View>
   );
 };

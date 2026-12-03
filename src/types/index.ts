@@ -1,13 +1,12 @@
-export type RoleType = 'OWNER' | 'MEMBER' | 'VIEWER';
+export type RoleType = 'OWNER' | 'MEMBER';
 
 export const ROLE_LABELS: Record<RoleType, string> = {
   OWNER: 'Chủ Hộ Gia Đình',
   MEMBER: 'Thành Viên Gia Đình',
-  VIEWER: 'Trẻ Em',
 };
 
 export const getRoleLabel = (role: RoleType): string => {
-  return ROLE_LABELS[role] || role;
+  return ROLE_LABELS[role] || 'Thành Viên Gia Đình';
 };
 
 

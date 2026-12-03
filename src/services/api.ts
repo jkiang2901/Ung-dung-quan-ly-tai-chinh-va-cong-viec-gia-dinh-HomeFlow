@@ -201,7 +201,7 @@ class ApiService {
 
   // --- 1. AUTH API ---
   auth = {
-    register: (payload: { email: string; password: string; display_name: string; avatar_url?: string; phone?: string; timezone?: string }) =>
+    register: (payload: { email: string; password: string; display_name: string; avatar_url?: string; phone?: string; role?: string; timezone?: string }) =>
       this.request<{ success: boolean; token: string; user: any }>('/auth/register', {
         method: 'POST',
         body: JSON.stringify(payload),
@@ -379,7 +379,7 @@ class ApiService {
       }),
     getMembers: (householdId: string) =>
       this.request<{ success: boolean; data: any[] }>(`/households/${householdId}/members`),
-    inviteMember: (householdId: string, payload: { invited_email?: string; role?: 'admin' | 'member' | 'viewer' }) =>
+    inviteMember: (householdId: string, payload: { invited_email?: string; role?: 'admin' | 'member' }) =>
       this.request<{ success: boolean; message: string; invite_token: string; data: any }>(
         `/households/${householdId}/invitations`,
         {
@@ -506,12 +506,12 @@ export const mapBackendDebtToUi = (d: any): import('../types').DebtItem => ({
   walletName: d.wallet_name || undefined,
   payments: Array.isArray(d.payments)
     ? d.payments.map((p: any) => ({
-        id: p.id,
-        amount: p.amount,
-        date: p.date ? new Date(p.date).toLocaleDateString('vi-VN') : '',
-        note: p.note || '',
-        walletId: p.wallet_id || undefined,
-      }))
+      id: p.id,
+      amount: p.amount,
+      date: p.date ? new Date(p.date).toLocaleDateString('vi-VN') : '',
+      note: p.note || '',
+      walletId: p.wallet_id || undefined,
+    }))
     : [],
   createdAt: d.created_at ? new Date(d.created_at).toLocaleDateString('vi-VN') : undefined,
   updatedAt: d.updated_at ? new Date(d.updated_at).toLocaleDateString('vi-VN') : undefined,

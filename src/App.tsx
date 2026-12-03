@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
-import { View, Text, ScrollView, StyleSheet, SafeAreaView } from 'react-native';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { View, Text, ScrollView, StyleSheet, SafeAreaView, AppState, RefreshControl } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Header } from './components/Header';
 import { Greeting } from './components/Greeting';
@@ -50,7 +50,6 @@ import type {
   UserPreferences,
 } from './types';
 import { DEFAULT_USER_PREFERENCES, getRoleLabel } from './types';
-import { INITIAL_BUDGET_LIMITS } from './mockData';
 
 export function App() {
   const [showSplash, setShowSplash] = useState<boolean>(true);
@@ -89,17 +88,7 @@ export function App() {
         if (stored) return JSON.parse(stored);
       } catch {}
     }
-    return [
-      {
-        id: 'w-cash-default',
-        name: 'Ví tiền mặt',
-        type: 'Tiền mặt',
-        balance: 0,
-        initialBalance: 0,
-        ownerName: 'Tôi',
-        active: true,
-      },
-    ];
+    return [];
   });
 
   useEffect(() => {
@@ -120,7 +109,7 @@ export function App() {
         }
       } catch {}
     }
-    return INITIAL_BUDGET_LIMITS;
+    return [];
   });
 
   useEffect(() => {
@@ -139,36 +128,7 @@ export function App() {
         if (stored) return JSON.parse(stored);
       } catch {}
     }
-    return [
-      {
-        id: 'd-1',
-        type: 'lend',
-        personName: 'Anh Tuấn',
-        phoneNumber: '0988123456',
-        amount: 3000000,
-        paidAmount: 1000000,
-        remainingAmount: 2000000,
-        startDate: '01/11/2026',
-        dueDate: '20/11/2026',
-        note: 'Mượn tiền sửa xe máy',
-        status: 'partial',
-        payments: [],
-      },
-      {
-        id: 'd-2',
-        type: 'borrow',
-        personName: 'Cô Lan',
-        phoneNumber: '0912345678',
-        amount: 1500000,
-        paidAmount: 0,
-        remainingAmount: 1500000,
-        startDate: '05/11/2026',
-        dueDate: '30/11/2026',
-        note: 'Vay mua đồ gia dụng phòng bếp',
-        status: 'pending',
-        payments: [],
-      },
-    ];
+    return [];
   });
 
   useEffect(() => {
@@ -220,6 +180,8 @@ export function App() {
   // Link Invite Confirmation State
   const [pendingInvitation, setPendingInvitation] = useState<InvitationInfo | null>(null);
   const [isAcceptingInvite, setIsAcceptingInvite] = useState<boolean>(false);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const isFetchingRef = useRef<boolean>(false);
 
   // Quỹ gia đình chung ĐỘC LẬP (Tách riêng khỏi danh sách ví cá nhân)
   const [fundAccountId, setFundAccountId] = useState<string | null>(null);
@@ -346,12 +308,14 @@ export function App() {
       try {
         const res = await api.auth.getProfile();
         if (res.success && res.user) {
+          const rawRole = res.user.role?.toUpperCase();
+          const restoredRole: RoleType = rawRole === 'OWNER' ? 'OWNER' : 'MEMBER';
           setCurrentUser({
             id: res.user.id,
             name: res.user.display_name,
             email: res.user.email,
-            role: 'OWNER',
-            roleLabel: 'Chủ Hộ Gia Đình',
+            role: restoredRole,
+            roleLabel: getRoleLabel(restoredRole),
             avatar: res.user.avatar_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=250',
             personalBalance: 0,
           });
@@ -364,8 +328,10 @@ export function App() {
   }, []);
 
   // Tải dữ liệu thật từ MongoDB Atlas khi người dùng đăng nhập
-  const fetchBackendData = useCallback(async () => {
+  const fetchBackendData = useCallback(async (force: boolean = false) => {
     if (!currentUser) return;
+    if (isFetchingRef.current && !force) return;
+    isFetchingRef.current = true;
 
     try {
       // 1. Tải danh sách giao dịch trước để nhận diện chính xác các khoản đóng góp quỹ
@@ -384,8 +350,45 @@ export function App() {
         .filter((t) => t.type === 'contribution')
         .reduce((sum, t) => sum + Math.abs(t.amount || 0), 0);
 
-      // 2. Tải danh sách ví tiền từ MongoDB (bảng accounts) - CHỈ LẤY CÁC VÍ CÁ NHÂN (Độc lập với Quỹ gia đình)
-      const accountsRes = await api.accounts.list();
+      // 2. Tải thông tin gia đình & danh sách ví tiền từ MongoDB
+      const [hhRes, accountsRes] = await Promise.all([
+        api.households.list(),
+        api.accounts.list(),
+      ]);
+
+      let activeHhId = currentHouseholdId;
+      if (hhRes.success && Array.isArray(hhRes.data) && hhRes.data.length > 0) {
+        const activeHh = hhRes.data[0];
+        activeHhId = activeHh.id;
+        setCurrentHouseholdId(activeHh.id);
+
+        if (activeHh.my_role) {
+          const rawHhRole = activeHh.my_role.toUpperCase();
+          const hhRole: RoleType = rawHhRole === 'OWNER' ? 'OWNER' : 'MEMBER';
+          if (hhRole !== currentUser.role) {
+            setCurrentUser((prev) =>
+              prev ? { ...prev, role: hhRole, roleLabel: getRoleLabel(hhRole) } : prev
+            );
+          }
+        }
+
+        const membersRes = await api.households.getMembers(activeHh.id);
+        if (membersRes.success && Array.isArray(membersRes.data)) {
+          const mappedMembers: FamilyMember[] = membersRes.data.map((m: any) => {
+            const mRole: RoleType = m.role?.toUpperCase() === 'OWNER' ? 'OWNER' : 'MEMBER';
+            return {
+              id: m.user_id || m.id,
+              name: m.display_name || m.name || 'Thành viên',
+              role: mRole,
+              roleLabel: getRoleLabel(mRole),
+              avatar: m.avatar_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=250',
+              email: m.email || '',
+            };
+          });
+          setMembers(mappedMembers);
+        }
+      }
+
       if (accountsRes.success && Array.isArray(accountsRes.data)) {
         // Lọc bỏ Quỹ chung khỏi danh sách ví tiền, chỉ giữ ví cá nhân
         const personalMappedWallets = accountsRes.data
@@ -399,17 +402,19 @@ export function App() {
 
         setWallets(personalMappedWallets);
 
-        // Đồng bộ số dư Quỹ chung độc lập từ backend (nếu có tài khoản Quỹ)
-        const fundAcc = accountsRes.data.find(
+        // Đồng bộ số dư Quỹ chung độc lập từ backend (ưu tiên đúng gia đình đang hoạt động & ví có số dư)
+        const matchingFunds = accountsRes.data.filter(
           (acc: any) =>
-            acc.household_id ||
-            acc.name?.toLowerCase().includes('quỹ') ||
-            acc.name?.toLowerCase().includes('quy')
+            (activeHhId && acc.household_id === activeHhId) ||
+            (!activeHhId && (acc.household_id || acc.name?.toLowerCase().includes('quỹ') || acc.name?.toLowerCase().includes('quy')))
         );
+        const fundAcc =
+          matchingFunds.find((acc: any) => Number(acc.balance || 0) > 0) ||
+          matchingFunds[0];
         if (fundAcc) {
           setFundAccountId(fundAcc.id);
           if (fundAcc.balance !== undefined) {
-            setFamilyFundBalance(fundAcc.balance);
+            setFamilyFundBalance(Number(fundAcc.balance) || 0);
           }
         }
       }
@@ -427,35 +432,74 @@ export function App() {
         const mappedDebts = debtsRes.data.map(mapBackendDebtToUi);
         setDebts(mappedDebts);
       }
-
-      // 5. Tải thông tin gia đình & danh sách thành viên thực tế
-      const hhRes = await api.households.list();
-      if (hhRes.success && Array.isArray(hhRes.data) && hhRes.data.length > 0) {
-        const activeHh = hhRes.data[0];
-        setCurrentHouseholdId(activeHh.id);
-
-        const membersRes = await api.households.getMembers(activeHh.id);
-        if (membersRes.success && Array.isArray(membersRes.data)) {
-          const mappedMembers: FamilyMember[] = membersRes.data.map((m: any) => ({
-            id: m.user_id || m.id,
-            name: m.display_name || m.name || 'Thành viên',
-            role: (m.role?.toUpperCase() || 'MEMBER') as RoleType,
-            roleLabel: getRoleLabel((m.role?.toUpperCase() || 'MEMBER') as RoleType),
-            avatar: m.avatar_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=250',
-            email: m.email || '',
-          }));
-          setMembers(mappedMembers);
-        }
-      }
     } catch (err: any) {
       console.warn('⚠️ Không thể kết nối tới MongoDB Atlas:', err.message);
+    } finally {
+      isFetchingRef.current = false;
     }
   }, [currentUser]);
+
+  const handleRefresh = useCallback(async () => {
+    setIsRefreshing(true);
+    try {
+      await fetchBackendData();
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [fetchBackendData]);
 
   useEffect(() => {
     if (currentUser) {
       fetchBackendData();
     }
+  }, [currentUser, fetchBackendData]);
+
+  // Tự động làm mới dữ liệu mỗi khi chuyển tab
+  useEffect(() => {
+    if (currentUser) {
+      fetchBackendData();
+    }
+  }, [activeTab, currentUser, fetchBackendData]);
+
+  // Tự động đồng bộ dữ liệu khi quay lại app / focus tab / định kỳ 5s (không cần thoát app vào lại)
+  useEffect(() => {
+    if (!currentUser) return;
+
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        fetchBackendData();
+      }
+    });
+
+    const handleWebFocus = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        fetchBackendData();
+      }
+    };
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('focus', handleWebFocus);
+    }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', handleWebFocus);
+    }
+
+    const pollInterval = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        fetchBackendData();
+      }
+    }, 5000);
+
+    return () => {
+      appStateSub.remove();
+      clearInterval(pollInterval);
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('focus', handleWebFocus);
+      }
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('visibilitychange', handleWebFocus);
+      }
+    };
   }, [currentUser, fetchBackendData]);
 
   const handleLoginSuccess = (user: AuthUser) => {
@@ -468,8 +512,22 @@ export function App() {
     setCurrentUser(null);
     setWallets([]);
     setTransactions([]);
+    setTasks([]);
+    setDebts([]);
+    setMembers([]);
+    setCurrentHouseholdId(null);
+    setFundAccountId(null);
+    setFamilyFundBalance(0);
     setBudgetLimits([]);
     setInvitations([]);
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        window.localStorage.removeItem('homeflow_fund_balance');
+        window.localStorage.removeItem('homeflow_wallets');
+        window.localStorage.removeItem('homeflow_debts');
+        window.localStorage.removeItem('homeflow_budget_limits');
+      } catch {}
+    }
     showToastMessage('Đã đăng xuất khỏi tài khoản');
   };
 
@@ -480,10 +538,7 @@ export function App() {
     initialBalance: number;
     ownerName: string;
   }) => {
-    if (userRole === 'VIEWER') {
-      showToastMessage('⚠️ Tài khoản Trẻ Em không có quyền thêm ví.');
-      return;
-    }
+    // Thêm ví mới
 
     try {
       const res = await api.accounts.create({
@@ -523,10 +578,7 @@ export function App() {
     id: string,
     data: { name: string; type: WalletType; ownerName: string }
   ) => {
-    if (userRole === 'VIEWER') {
-      showToastMessage('⚠️ Tài khoản Trẻ Em không có quyền sửa ví.');
-      return;
-    }
+    // Sửa ví
 
     try {
       await api.accounts.update(id, {
@@ -545,10 +597,6 @@ export function App() {
 
   // 3. VÔ HIỆU HÓA VÍ (Lưu trữ is_archived: true trong MongoDB)
   const handleDisableWallet = async (id: string) => {
-    if (userRole === 'VIEWER') {
-      showToastMessage('⚠️ Tài khoản Trẻ Em không có quyền vô hiệu hóa ví.');
-      return;
-    }
 
     try {
       await api.accounts.update(id, { is_archived: true });
@@ -565,10 +613,6 @@ export function App() {
 
   // 4. XÓA VÍ
   const handleDeleteWallet = async (id: string) => {
-    if (userRole === 'VIEWER') {
-      showToastMessage('⚠️ Tài khoản Trẻ Em không có quyền xóa ví.');
-      return;
-    }
 
     try {
       await api.accounts.delete(id);
@@ -589,11 +633,6 @@ export function App() {
     note?: string;
     dateTime?: string;
   }) => {
-    if (userRole === 'VIEWER') {
-      showToastMessage('⚠️ Tài khoản Trẻ Em không có quyền chuyển tiền.');
-      return;
-    }
-
     const virtualFundWallet: Wallet = {
       id: fundAccountId || 'w-fund',
       name: 'Quỹ gia đình chung',
@@ -622,12 +661,34 @@ export function App() {
     const isDestFund =
       destW.id === 'w-fund' || destW.id === fundAccountId || destW.type === 'Quỹ chung';
 
+    // Nếu ví Quỹ chung đang dùng ID tạm 'w-fund', thử lấy ID thật từ backend trước khi transfer
+    let resolvedFromId = sourceW.id;
+    let resolvedToId = destW.id;
+    if (resolvedFromId === 'w-fund' || resolvedToId === 'w-fund') {
+      try {
+        const accRes = await api.accounts.list();
+        const backendFundAcc = accRes.data?.find(
+          (a: any) =>
+            a.household_id ||
+            a.name?.toLowerCase().includes('quỹ') ||
+            a.name?.toLowerCase().includes('quy')
+        );
+        if (backendFundAcc?.id) {
+          setFundAccountId(backendFundAcc.id);
+          if (isSourceFund) resolvedFromId = backendFundAcc.id;
+          if (isDestFund) resolvedToId = backendFundAcc.id;
+        }
+      } catch {
+        // Bỏ qua nếu offline
+      }
+    }
+
     // Nếu cả 2 ví đều có ID thật trên backend -> gọi API transfer
-    if (sourceW.id !== 'w-fund' && destW.id !== 'w-fund') {
+    if (resolvedFromId !== 'w-fund' && resolvedToId !== 'w-fund') {
       try {
         const res = await api.transactions.transfer({
-          from_account_id: sourceW.id,
-          to_account_id: destW.id,
+          from_account_id: resolvedFromId,
+          to_account_id: resolvedToId,
           amount: data.amount,
           note: data.note,
         });
@@ -724,11 +785,6 @@ export function App() {
     sourceWalletId?: string;
     dateTime?: string;
   }) => {
-    if (userRole === 'VIEWER') {
-      showToastMessage('⚠️ Tài khoản Trẻ Em không có quyền nạp quỹ.');
-      return;
-    }
-
     // 1. Xác định chính xác ví nguồn cá nhân trích nộp
     const sourceW =
       wallets.find((w) => w.id === data.sourceWalletId) ||
@@ -767,46 +823,54 @@ export function App() {
     setTransactions((prev) => [depositTx, ...prev]);
 
     try {
-      // Tìm tài khoản Quỹ chung trên backend (nếu có) để tạo giao dịch transfer/income
+      // Tìm tài khoản Quỹ chung trên backend (ưu tiên đúng gia đình đang hoạt động & ví có số dư)
       const accountsRes = await api.accounts.list();
-      const backendFundAcc = accountsRes.data?.find(
+      const matchingFunds = (accountsRes.data || []).filter(
         (a: any) =>
-          a.household_id ||
-          a.name?.toLowerCase().includes('quỹ') ||
-          a.name?.toLowerCase().includes('quy')
+          (currentHouseholdId && a.household_id === currentHouseholdId) ||
+          (!currentHouseholdId && (a.household_id || a.name?.toLowerCase().includes('quỹ') || a.name?.toLowerCase().includes('quy')))
       );
+      let backendFundAcc =
+        matchingFunds.find((a: any) => Number(a.balance || 0) > 0) ||
+        matchingFunds[0];
+
+      if (!backendFundAcc && currentHouseholdId) {
+        const createdFund = await api.accounts.create({
+          name: 'Quỹ gia đình chung',
+          type: 'bank',
+          initial_balance: 0,
+          household_id: currentHouseholdId,
+        });
+        if (createdFund.success && createdFund.data) {
+          backendFundAcc = createdFund.data;
+        }
+      }
 
       if (backendFundAcc && backendFundAcc.id !== sourceW.id) {
-        await api.transactions.transfer({
+        setFundAccountId(backendFundAcc.id);
+        const transferRes = await api.transactions.transfer({
           from_account_id: sourceW.id,
           to_account_id: backendFundAcc.id,
           amount: data.amount,
           note: data.note || 'Nạp quỹ chung gia đình',
         });
-      } else {
-        await api.transactions.create({
-          account_id: sourceW.id,
-          amount: data.amount,
-          type: 'expense',
-          note: `Nộp quỹ gia đình: ${data.note || ''}`,
-        });
+        if (transferRes.balances?.to_balance !== undefined) {
+          setFamilyFundBalance(transferRes.balances.to_balance);
+        }
+        await fetchBackendData(true);
+        showToastMessage(`✅ Đã nộp +${data.amount.toLocaleString('vi-VN')} đ từ ${sourceW.name} vào Quỹ chung`);
+        return;
       }
 
-      // KHÔNG gọi fetchBackendData() ở đây vì backend chưa kịp tính balance mới
-      // => số dư Quỹ đã được cập nhật local ở trên (newFundBalance), sẽ persist vào localStorage
-      // Chỉ sync transactions để hiển thị lịch sử đúng
-      const latestTx = await api.transactions.list({ limit: 50 });
-      if (latestTx.success && Array.isArray(latestTx.data)) {
-        const mappedTx = latestTx.data.map((t: any) => mapBackendTransactionToUi(t));
-        setTransactions(mappedTx);
-      }
-      // Đảm bảo số dư Quỹ không bị ghi đè
-      setFamilyFundBalance((prev) => Math.max(prev, newFundBalance));
-      showToastMessage(`✅ Đã nộp +${data.amount.toLocaleString('vi-VN')} đ từ ${sourceW.name} vào Quỹ chung`);
-      return;
+      throw new Error('Không tìm thấy tài khoản Quỹ gia đình chung trên server');
     } catch (err: any) {
-      console.warn('Lỗi nạp quỹ backend, giữ số dư local đã cập nhật:', err);
-      showToastMessage(`✅ Đã nộp +${data.amount.toLocaleString('vi-VN')} đ vào Quỹ chung`);
+      // Hoàn tác số dư local nếu lưu backend thất bại để không hiển thị số dư ảo
+      setWallets((prev) =>
+        prev.map((w) => (w.id === sourceW.id ? { ...w, balance: sourceW.balance } : w))
+      );
+      setFamilyFundBalance(familyFundBalance);
+      setTransactions((prev) => prev.filter((t) => t.id !== depositTx.id));
+      showToastMessage(`⚠️ Lỗi nạp quỹ: ${err?.message || 'Không thể kết nối server'}`);
     }
   };
 
@@ -819,11 +883,6 @@ export function App() {
     sourceWalletId?: string;
     dateTime?: string;
   }) => {
-    if (userRole === 'VIEWER') {
-      showToastMessage('⚠️ Tài khoản Trẻ Em không có quyền tạo chi tiêu.');
-      return;
-    }
-
     const targetWallet = wallets.find((w) => w.id === data.sourceWalletId) || wallets[0];
     if (!targetWallet) {
       showToastMessage('Vui lòng tạo hoặc chọn ví tiền trước khi chi tiêu.');
@@ -875,11 +934,6 @@ export function App() {
     destinationWalletId?: string;
     dateTime?: string;
   }) => {
-    if (userRole === 'VIEWER') {
-      showToastMessage('⚠️ Tài khoản Trẻ Em không có quyền ghi thu nhập.');
-      return;
-    }
-
     const targetWallet =
       wallets.find((w) => w.id === data.destinationWalletId) ||
       wallets[0];
@@ -941,10 +995,6 @@ export function App() {
 
   // 9. XÓA GIAO DỊCH (Xóa khỏi MongoDB Atlas và cập nhật lại số dư ví)
   const handleDeleteTransaction = async (id: string) => {
-    if (userRole === 'VIEWER') {
-      showToastMessage('⚠️ Tài khoản Trẻ Em không có quyền xóa giao dịch.');
-      return;
-    }
 
     try {
       const res = await api.transactions.delete(id);
@@ -962,10 +1012,6 @@ export function App() {
 
   // 8. CẬP NHẬT HẠN MỨC
   const handleUpdateLimit = (category: string, newLimit: number) => {
-    if (userRole === 'VIEWER') {
-      showToastMessage('⚠️ Tài khoản Trẻ Em không có quyền cài đặt hạn mức.');
-      return;
-    }
 
     setBudgetLimits((prev) => {
       const updated = prev.some((b) => b.category === category)
@@ -1250,8 +1296,14 @@ export function App() {
     switch (activeTab) {
       case 'home':
         return (
-          <ScrollView style={styles.scrollContent} contentContainerStyle={styles.scrollBody}>
-            <Greeting userName={currentUser?.name || 'bạn'} />
+          <ScrollView
+            style={styles.scrollContent}
+            contentContainerStyle={styles.scrollBody}
+            refreshControl={
+              <RefreshControl refreshing={isRefreshing} onRefresh={handleRefresh} colors={['#056839']} tintColor="#056839" />
+            }
+          >
+            <Greeting userName={currentUser?.name || 'bạn'} members={members} />
             <PersonalWalletCard
               userName={currentUser?.name || 'Cá nhân'}
               balance={personalBalance}

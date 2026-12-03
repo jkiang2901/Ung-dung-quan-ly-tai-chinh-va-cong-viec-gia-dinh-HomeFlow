@@ -203,7 +203,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                     <View style={styles.metaRow}>
                       <Image source={{ uri: t.avatarUrl }} style={styles.avatar} />
                       <Text style={styles.assigneeName}>{t.assignedTo}</Text>
-                      {t.time && (
+                      {Boolean(t.time) && (
                         <View style={styles.timeBadge}>
                           <Clock size={11} color="#EA580C" />
                           <Text style={styles.timeText}>{t.time}</Text>
@@ -259,7 +259,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                   </View>
                 </View>
 
-                {t.tag && (
+                {Boolean(t.tag) && (
                   <View style={styles.tagBadge}>
                     <Text style={styles.tagText}>{t.tag}</Text>
                   </View>

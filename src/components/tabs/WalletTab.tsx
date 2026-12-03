@@ -272,12 +272,10 @@ export const WalletTab: React.FC<WalletTabProps> = ({
               Tổng tiền khả dụng: {formatMoney(totalPersonalBalance)} đ
             </Text>
           </View>
-          {userRole !== 'VIEWER' && (
-            <TouchableOpacity onPress={onOpenAddWallet} style={styles.addWalletBtn}>
-              <Plus size={14} color="#FFFFFF" strokeWidth={3} />
-              <Text style={styles.addWalletBtnText}>Thêm ví</Text>
-            </TouchableOpacity>
-          )}
+          <TouchableOpacity onPress={onOpenAddWallet} style={styles.addWalletBtn}>
+            <Plus size={14} color="#FFFFFF" strokeWidth={3} />
+            <Text style={styles.addWalletBtnText}>Thêm ví</Text>
+          </TouchableOpacity>
         </View>
 
         <View style={styles.subWalletList}>
@@ -303,8 +301,7 @@ export const WalletTab: React.FC<WalletTabProps> = ({
                 </View>
 
                 {/* Actions: Edit & Delete */}
-                {userRole !== 'VIEWER' && (
-                  <View style={styles.actionButtonsCol}>
+                <View style={styles.actionButtonsCol}>
                     <TouchableOpacity
                       onPress={() => onOpenEditWallet(w)}
                       style={styles.iconBtn}
@@ -321,7 +318,6 @@ export const WalletTab: React.FC<WalletTabProps> = ({
                       <Trash2 size={16} color="#DC2626" />
                     </TouchableOpacity>
                   </View>
-                )}
               </View>
             );
           })}

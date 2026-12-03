@@ -74,7 +74,7 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({
     setError(null);
     setCopied(false);
     try {
-      const backendRole = roleToUse === 'VIEWER' ? 'viewer' : 'member';
+      const backendRole = 'member';
       const res = await api.households.inviteMember(householdId || 'default-household', {
         role: backendRole,
       });
@@ -252,23 +252,6 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({
                             Thành Viên Gia Đình
                           </Text>
                         </TouchableOpacity>
-
-                        <TouchableOpacity
-                          onPress={() => handleRoleChange('VIEWER')}
-                          style={[
-                            styles.roleChip,
-                            selectedRole === 'VIEWER' && styles.roleChipActive,
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.roleChipTitle,
-                              selectedRole === 'VIEWER' && styles.roleChipTitleActive,
-                            ]}
-                          >
-                            Trẻ Em (Chỉ xem)
-                          </Text>
-                        </TouchableOpacity>
                       </View>
                     </View>
 
@@ -353,7 +336,7 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({
                         <View style={{ flex: 1 }}>
                           <Text style={styles.invEmail}>{inv.email}</Text>
                           <Text style={styles.invMeta}>
-                            Vai trò: {inv.role === 'OWNER' ? 'Chủ Hộ' : inv.role === 'MEMBER' ? 'Thành Viên' : 'Trẻ Em'}
+                            Vai trò: {inv.role === 'OWNER' ? 'Chủ Hộ' : 'Thành Viên'}
                           </Text>
                         </View>
 

@@ -119,6 +119,36 @@ sqliteFallbackRouter.get('/accounts', requireSqliteAuth, (req, res) => {
     SELECT household_id FROM household_members WHERE user_id = ? AND status = 'active'
   `).all(userId).map((m) => m.household_id);
 
+  // Hợp nhất nếu có nhiều tài khoản Quỹ gia đình chung trùng lặp trong cùng 1 hộ gia đình
+  for (const hhId of memberHh) {
+    const fundRows = db.prepare(`
+      SELECT a.*, COALESCE(v.current_balance, a.initial_balance) as current_balance
+      FROM accounts a
+      LEFT JOIN v_account_balances v ON a.id = v.account_id
+      WHERE a.household_id = ?
+      ORDER BY current_balance DESC, a.created_at ASC
+    `).all(hhId);
+
+    if (fundRows.length > 1) {
+      const mainFund = fundRows[0];
+      const mergeTx = db.transaction(() => {
+        for (let i = 1; i < fundRows.length; i++) {
+          const dup = fundRows[i];
+          db.prepare(`UPDATE transactions SET account_id = ? WHERE account_id = ?`).run(mainFund.id, dup.id);
+          db.prepare(`DELETE FROM accounts WHERE id = ?`).run(dup.id);
+        }
+      });
+      mergeTx();
+    } else if (fundRows.length === 0) {
+      const newFundId = uuidv4();
+      const now = new Date().toISOString();
+      db.prepare(`
+        INSERT INTO accounts (id, owner_user_id, household_id, name, type, initial_balance, currency, is_archived, created_at)
+        VALUES (?, NULL, ?, 'Quỹ gia đình chung', 'bank', 0, 'VND', 0, ?)
+      `).run(newFundId, hhId, now);
+    }
+  }
+
   let accounts;
   if (memberHh.length > 0) {
     const placeholders = memberHh.map(() => '?').join(',');
@@ -272,10 +302,19 @@ sqliteFallbackRouter.post('/transactions/transfer', requireSqliteAuth, (req, res
 
   tx();
 
+  const fromBalRow = db.prepare(`SELECT current_balance FROM v_account_balances WHERE account_id = ?`).get(from_account_id);
+  const toBalRow = db.prepare(`SELECT current_balance FROM v_account_balances WHERE account_id = ?`).get(to_account_id);
+
   return res.status(201).json({
     success: true,
     message: 'Chuyển tiền thành công (Đã ghi vào CSDL SQLite Cục bộ)',
     mode: 'sqlite_offline',
+    balances: {
+      from_account_id,
+      from_balance: fromBalRow ? fromBalRow.current_balance : undefined,
+      to_account_id,
+      to_balance: toBalRow ? toBalRow.current_balance : undefined,
+    },
   });
 });
 

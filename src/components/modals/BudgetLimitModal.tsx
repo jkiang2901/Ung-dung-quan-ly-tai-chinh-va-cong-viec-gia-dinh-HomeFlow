@@ -66,10 +66,6 @@ export const BudgetLimitModal: React.FC<BudgetLimitModalProps> = ({
   });
 
   const handleStartEdit = (b: CategoryBudget) => {
-    if (userRole === 'VIEWER') {
-      setError('Tài khoản Trẻ Em không có quyền thay đổi hạn mức.');
-      return;
-    }
     setError(null);
     setEditingCat(b.category);
     setInputLimit(b.limit.toLocaleString('vi-VN'));
@@ -77,10 +73,6 @@ export const BudgetLimitModal: React.FC<BudgetLimitModalProps> = ({
 
   const handleSaveEdit = (category: string) => {
     setError(null);
-    if (userRole === 'VIEWER') {
-      setError('Tài khoản Trẻ Em không có quyền thay đổi hạn mức.');
-      return;
-    }
 
     const numericLimit = parseFloat(inputLimit.replace(/\D/g, '')) || 0;
     if (numericLimit <= 0) {
@@ -162,7 +154,7 @@ export const BudgetLimitModal: React.FC<BudgetLimitModalProps> = ({
                               <Text style={styles.limitValue}>
                                 {b.limit.toLocaleString('vi-VN')} đ
                               </Text>
-                              {userRole !== 'VIEWER' && <Edit2 size={12} color="#056839" />}
+                              <Edit2 size={12} color="#056839" />
                             </TouchableOpacity>
                           )}
                         </View>
