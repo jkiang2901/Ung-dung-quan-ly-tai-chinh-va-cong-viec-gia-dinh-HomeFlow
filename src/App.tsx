@@ -18,7 +18,7 @@ import { StatementModal } from './components/modals/StatementModal';
 import { BudgetLimitModal } from './components/modals/BudgetLimitModal';
 import { InviteMemberModal } from './components/modals/InviteMemberModal';
 import { EditProfileModal } from './components/modals/EditProfileModal';
-import { WalletTab } from './components/tabs/WalletTab';
+import { WalletTab, type SpendingPlanItem } from './components/tabs/WalletTab';
 import { StatisticsTab } from './components/tabs/StatisticsTab';
 import { TasksTab } from './components/tabs/TasksTab';
 import { FamilyTab } from './components/tabs/FamilyTab';
@@ -121,6 +121,7 @@ export function App() {
   }, [budgetLimits]);
   const [invitations, setInvitations] = useState<FamilyInvitation[]>([]);
   const [tasks, setTasks] = useState<HouseholdTask[]>([]);
+  const [spendingPlans, setSpendingPlans] = useState<SpendingPlanItem[]>([]);
   const [debts, setDebts] = useState<DebtItem[]>(() => {
     if (typeof window !== 'undefined' && window.localStorage) {
       try {
@@ -432,6 +433,29 @@ export function App() {
         const mappedDebts = debtsRes.data.map(mapBackendDebtToUi);
         setDebts(mappedDebts);
       }
+
+      // 5. Tải kế hoạch chi tiêu định kỳ
+      try {
+        const plansRes = await api.plans.list();
+        if (plansRes.success && Array.isArray(plansRes.data)) {
+          setSpendingPlans(
+            plansRes.data.map((p: any) => ({
+              id: p.id,
+              title: p.title,
+              amount: Number(p.amount) || 0,
+              category: p.category || 'Hóa đơn & Tiện ích',
+              walletId: p.wallet_id || undefined,
+              walletName: p.wallet_name || '',
+              frequency: p.frequency || 'monthly',
+              nextDueDate: p.next_due_date,
+              note: p.note || '',
+              isActive: p.is_active !== false,
+            }))
+          );
+        }
+      } catch {
+        // Bỏ qua nếu server chưa có endpoint
+      }
     } catch (err: any) {
       console.warn('⚠️ Không thể kết nối tới MongoDB Atlas:', err.message);
     } finally {
@@ -514,6 +538,7 @@ export function App() {
     setTransactions([]);
     setTasks([]);
     setDebts([]);
+    setSpendingPlans([]);
     setMembers([]);
     setCurrentHouseholdId(null);
     setFundAccountId(null);
@@ -1276,6 +1301,61 @@ export function App() {
     showToastMessage(`✅ Đã thanh toán ${data.amount.toLocaleString('vi-VN')} đ`);
   };
 
+  const handleCreatePlan = async (data: {
+    title: string;
+    amount: number;
+    category: string;
+    walletId: string;
+    walletName: string;
+    frequency: 'monthly' | 'weekly' | 'yearly' | 'once';
+    nextDueDate: string;
+    note: string;
+  }) => {
+    try {
+      const res = await api.plans.create({
+        title: data.title,
+        amount: data.amount,
+        category: data.category,
+        wallet_id: data.walletId || undefined,
+        wallet_name: data.walletName,
+        household_id: currentHouseholdId || undefined,
+        frequency: data.frequency,
+        next_due_date: data.nextDueDate,
+        note: data.note,
+      });
+      if (res.success) {
+        await fetchBackendData(true);
+        showToastMessage(`✅ Đã lên lịch "${data.title}"`);
+      }
+    } catch (err: any) {
+      showToastMessage(`⚠️ Lỗi lên lịch: ${err?.message || 'Không thể lưu kế hoạch'}`);
+    }
+  };
+
+  const handlePayPlan = async (planId: string) => {
+    try {
+      const res = await api.plans.pay(planId);
+      if (res.success) {
+        await fetchBackendData(true);
+        showToastMessage(`✅ ${res.message || 'Đã ghi chi kế hoạch!'}`);
+      }
+    } catch (err: any) {
+      showToastMessage(`⚠️ Lỗi ghi chi: ${err?.message || 'Không thể thanh toán kế hoạch'}`);
+    }
+  };
+
+  const handleDeletePlan = async (planId: string) => {
+    try {
+      const res = await api.plans.delete(planId);
+      if (res.success) {
+        setSpendingPlans((prev) => prev.filter((p) => p.id !== planId));
+        showToastMessage('✅ Đã xóa kế hoạch chi tiêu');
+      }
+    } catch (err: any) {
+      showToastMessage(`⚠️ Lỗi xóa kế hoạch: ${err?.message || 'Thử lại sau'}`);
+    }
+  };
+
   const handleDeleteDebt = async (id: string) => {
     try {
       const res = await api.debts.delete(id);
@@ -1342,9 +1422,11 @@ export function App() {
         return (
           <WalletTab
             fundBalance={fundBalance}
+            fundWalletId={fundAccountId}
             wallets={wallets}
             transactions={transactions}
             members={members}
+            spendingPlans={spendingPlans}
             userRole={userRole}
             initialHideBalance={userPreferences.hideBalanceDefault}
             onOpenDeposit={() => setActionModalType('deposit')}
@@ -1360,6 +1442,9 @@ export function App() {
             }
             onOpenStatement={() => setStatementVisible(true)}
             onOpenBudgetLimits={() => setBudgetLimitsVisible(true)}
+            onCreatePlan={handleCreatePlan}
+            onPayPlan={handlePayPlan}
+            onDeletePlan={handleDeletePlan}
           />
         );
 

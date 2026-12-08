@@ -13,6 +13,8 @@ import householdRoutes from './routes/households.js';
 import taskRoutes from './routes/tasks.js';
 import adminRoutes from './routes/admin.js';
 import debtRoutes from './routes/debts.js';
+import requestRoutes from './routes/requests.js';
+import planRoutes from './routes/plans.js';
 import mongoose from 'mongoose';
 import { syncMongoToSqlite } from './scripts/syncMongoToSqlite.js';
 import { sqliteFallbackRouter } from './db/sqliteRouter.js';
@@ -103,6 +105,8 @@ app.use('/api/households', householdRoutes);
 app.use('/api/tasks', taskRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/debts', debtRoutes);
+app.use('/api/requests', requestRoutes);
+app.use('/api/plans', planRoutes);
 
 // Error handling middleware
 app.use(errorHandler);

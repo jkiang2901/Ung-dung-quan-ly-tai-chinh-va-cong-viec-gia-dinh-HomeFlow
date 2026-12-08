@@ -21,10 +21,13 @@
   "dependencies": {
     "@expo/metro-runtime": "^57.0.16",
     "@react-native-community/datetimepicker": "8.2.0",
+    "@types/qrcode": "^1.5.6",
     "expo": "~52.0.35",
     "expo-status-bar": "^57.0.1",
     "homeflow": "file:",
+    "jsqr": "^1.4.0",
     "lucide-react-native": "^1.48.0",
+    "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-native": "^0.76.7",

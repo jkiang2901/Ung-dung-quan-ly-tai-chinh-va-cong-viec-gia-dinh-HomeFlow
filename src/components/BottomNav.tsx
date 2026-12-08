@@ -5,7 +5,6 @@ import {
   Wallet,
   BadgeDollarSign,
   CheckSquare,
-  BarChart3,
   Users,
 } from 'lucide-react-native';
 import { useTheme } from '../context/ThemeContext';
@@ -29,7 +28,6 @@ export const BottomNav: React.FC<BottomNavProps> = ({
     { id: 'wallet' as TabType, label: 'Ví tiền', icon: Wallet },
     { id: 'debts' as TabType, label: 'Công nợ', icon: BadgeDollarSign },
     { id: 'tasks' as TabType, label: 'Công việc', icon: CheckSquare },
-    { id: 'statistics' as TabType, label: 'Thống kê', icon: BarChart3 },
     { id: 'family' as TabType, label: 'Gia đình', icon: Users },
   ];
 

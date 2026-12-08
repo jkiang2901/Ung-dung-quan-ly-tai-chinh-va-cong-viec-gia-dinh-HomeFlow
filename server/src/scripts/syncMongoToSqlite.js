@@ -146,7 +146,7 @@ export async function syncMongoToSqlite(options = { silent: false }) {
         getId(inv),
         inv.household_id,
         inv.invited_by_user_id || inv.invited_by,
-        inv.email,
+        inv.email || inv.invited_email || null,
         inv.role || 'member',
         inv.invite_code || null,
         inv.status || 'pending',

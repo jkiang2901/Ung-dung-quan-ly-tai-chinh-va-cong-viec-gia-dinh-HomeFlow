@@ -29,9 +29,6 @@ export const Header: React.FC<HeaderProps> = ({
   const [showNotifications, setShowNotifications] = useState(false);
   const [notifications, setNotifications] = useState<AdminNotification[]>([]);
   const [notificationError, setNotificationError] = useState('');
-  const [search, setSearch] = useState('');
-  const [results, setResults] = useState<AdminSearchResult[]>([]);
-  const [searchError, setSearchError] = useState('');
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -45,24 +42,6 @@ export const Header: React.FC<HeaderProps> = ({
         });
     }
   }, [showNotifications]);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      if (search.trim().length < 2) {
-        setResults([]);
-        setSearchError('');
-        return;
-      }
-      setSearchError('');
-      adminApi.search(search)
-        .then((result) => setResults(result.results))
-        .catch((reason) => {
-          setResults([]);
-          setSearchError(reason instanceof Error ? reason.message : 'Không tìm kiếm được.');
-        });
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [search]);
 
   return (
     <header className="sticky top-0 z-30 h-18 bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-6 flex items-center justify-between transition-all">
@@ -82,36 +61,11 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      {/* Center: Search input */}
+      {/* Center: Privacy notice */}
       <div className="hidden md:flex items-center flex-1 max-w-md mx-8">
-        <div className="relative w-full">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-          <input
-            type="text"
-            placeholder="Tìm kiếm người dùng, giao dịch, gia đình, công nợ..."
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            className="w-full pl-10 pr-12 py-2 text-xs bg-slate-100/80 hover:bg-slate-100 focus:bg-white text-slate-900 rounded-xl border border-transparent focus:border-blue-500 focus:outline-none focus:ring-4 focus:ring-blue-500/10 transition-all placeholder:text-slate-400"
-          />
-          {(results.length > 0 || searchError) && (
-            <div className="absolute left-0 right-0 top-full z-50 mt-2 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
-              {searchError && <p role="alert" className="p-3 text-xs text-rose-700">{searchError}</p>}
-              {results.map((result) => (
-                <button
-                  key={`${result.path}-${result.id}`}
-                  onClick={() => { navigate(result.path); setSearch(''); setResults([]); }}
-                  className="block w-full px-4 py-3 text-left hover:bg-slate-50"
-                >
-                  <span className="block text-xs font-bold text-slate-800">{result.label}</span>
-                  <span className="block text-[11px] text-slate-500">{result.detail}</span>
-                </button>
-              ))}
-            </div>
-          )}
-          <kbd className="absolute right-3 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[10px] font-semibold text-slate-400 bg-white rounded border border-slate-200 shadow-2xs">
-            ⌘K
-          </kbd>
-        </div>
+        <span className="text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl">
+          Chế độ bảo mật: Không truy cập thông tin cá nhân người dùng
+        </span>
       </div>
 
       {/* Right: Actions & User Info */}

@@ -10,7 +10,8 @@ import {
   TouchableWithoutFeedback,
   Platform,
 } from 'react-native';
-import { X, PiggyBank, ReceiptText, ArrowLeftRight, QrCode, Check } from 'lucide-react-native';
+import { X, PiggyBank, ReceiptText, ArrowLeftRight, QrCode, Check, Camera, Image as ImageIcon } from 'lucide-react-native';
+import jsQR from 'jsqr';
 
 const DateTimePicker = (() => {
   try {
@@ -157,6 +158,194 @@ export const ActionModal: React.FC<ActionModalProps> = ({
   const [note, setNote] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [scanned, setScanned] = useState<boolean>(false);
+  const [qrResult, setQrResult] = useState<{ raw: string; amount?: number; title?: string } | null>(null);
+  const [qrMode, setQrMode] = useState<'idle' | 'camera' | 'scanned'>('idle');
+  const [qrError, setQrError] = useState<string | null>(null);
+  const [qrExpenseMode, setQrExpenseMode] = useState<boolean>(false);
+  const videoRef = React.useRef<any>(null);
+  const streamRef = React.useRef<any>(null);
+
+  const stopCameraStream = () => {
+    if (streamRef.current) {
+      try {
+        streamRef.current.getTracks().forEach((t: any) => t.stop());
+      } catch {}
+      streamRef.current = null;
+    }
+  };
+
+  // Giải mã nội dung QR (hỗ trợ chuẩn VietQR EMVCo, URL hoặc văn bản thường)
+  const parseQrPayload = (raw: string): { raw: string; amount?: number; title?: string } => {
+    let extractedAmount: number | undefined;
+    let extractedTitle: string | undefined;
+
+    if (raw.startsWith('000201')) {
+      let idx = 0;
+      while (idx + 4 <= raw.length) {
+        const tag = raw.slice(idx, idx + 2);
+        const len = parseInt(raw.slice(idx + 2, idx + 4), 10);
+        if (isNaN(len) || idx + 4 + len > raw.length) break;
+        const val = raw.slice(idx + 4, idx + 4 + len);
+        if (tag === '54') {
+          const n = parseFloat(val);
+          if (!isNaN(n) && n > 0) extractedAmount = n;
+        } else if (tag === '62') {
+          let subIdx = 0;
+          while (subIdx + 4 <= val.length) {
+            const subTag = val.slice(subIdx, subIdx + 2);
+            const subLen = parseInt(val.slice(subIdx + 2, subIdx + 4), 10);
+            if (isNaN(subLen) || subIdx + 4 + subLen > val.length) break;
+            const subVal = val.slice(subIdx + 4, subIdx + 4 + subLen);
+            if (subTag === '08' && subVal.trim()) {
+              extractedTitle = subVal.trim();
+            }
+            subIdx += 4 + subLen;
+          }
+        }
+        idx += 4 + len;
+      }
+    } else {
+      const amtMatch = raw.match(/(?:amount|so_tien|money)=?(\d+)/i);
+      if (amtMatch) {
+        extractedAmount = parseInt(amtMatch[1], 10);
+      }
+      extractedTitle = raw.length <= 60 ? raw : 'Thanh toán qua mã QR';
+    }
+
+    return {
+      raw,
+      amount: extractedAmount,
+      title: extractedTitle || 'Thanh toán VietQR',
+    };
+  };
+
+  const handleDecodedQr = (rawText: string) => {
+    stopCameraStream();
+    const parsed = parseQrPayload(rawText);
+    setQrResult(parsed);
+    setScanned(true);
+    setQrMode('scanned');
+    setQrError(null);
+  };
+
+  const handleStartCameraScan = async () => {
+    setQrError(null);
+    if (Platform.OS !== 'web' || typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setQrError('Thiết bị hiện tại chưa hỗ trợ mở camera trực tiếp. Vui lòng chọn ảnh QR từ thư viện.');
+      return;
+    }
+    try {
+      stopCameraStream();
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      streamRef.current = stream;
+      setQrMode('camera');
+      setTimeout(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.play?.();
+        }
+      }, 100);
+    } catch {
+      setQrError('Không thể truy cập camera (vui lòng cấp quyền camera hoặc chọn ảnh từ thư viện).');
+    }
+  };
+
+  useEffect(() => {
+    if (qrMode !== 'camera' || Platform.OS !== 'web') return;
+    let active = true;
+    const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+    const ctx = canvas?.getContext('2d');
+
+    const timer = setInterval(() => {
+      if (!active || !videoRef.current || !canvas || !ctx) return;
+      const video = videoRef.current;
+      if (video.readyState === video.HAVE_ENOUGH_DATA && video.videoWidth > 0) {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const code = jsQR(imageData.data, imageData.width, imageData.height);
+        if (code?.data) {
+          handleDecodedQr(code.data);
+        }
+      }
+    }, 300);
+
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [qrMode]);
+
+  const handlePickQrFromGallery = async () => {
+    setQrError(null);
+    stopCameraStream();
+
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/*';
+      input.onchange = (e: any) => {
+        const file = e?.target?.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new window.Image();
+          img.onload = () => {
+            const canvas = document.createElement('canvas');
+            canvas.width = img.width;
+            canvas.height = img.height;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              setQrError('Không thể đọc dữ liệu ảnh.');
+              return;
+            }
+            ctx.drawImage(img, 0, 0);
+            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const code = jsQR(imageData.data, imageData.width, imageData.height);
+            if (code?.data) {
+              handleDecodedQr(code.data);
+            } else {
+              setQrError('Không tìm thấy mã QR hợp lệ trong ảnh đã chọn. Hãy chọn ảnh rõ nét hơn.');
+            }
+          };
+          img.src = String(reader.result);
+        };
+        reader.readAsDataURL(file);
+      };
+      input.click();
+      return;
+    }
+
+    try {
+      const ImagePicker = require('expo-image-picker');
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        setQrError('Vui lòng cấp quyền truy cập thư viện ảnh để quét QR.');
+        return;
+      }
+      const picked = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 1,
+      });
+      if (!picked.canceled && picked.assets?.[0]?.uri) {
+        setQrError('Đã chọn ảnh từ thư viện. Trên thiết bị di động vui lòng dùng bản build có module quét ảnh native hoặc thử trên trình duyệt.');
+      }
+    } catch {
+      setQrError('Thư viện chọn ảnh chưa được cài trên thiết bị này.');
+    }
+  };
+
+  useEffect(() => {
+    if (!type) {
+      stopCameraStream();
+      setQrMode('idle');
+      setQrResult(null);
+      setQrError(null);
+      setQrExpenseMode(false);
+      setScanned(false);
+    }
+  }, [type]);
 
   const [showDatePicker, setShowDatePicker] = useState<boolean>(false);
   const [showTimePicker, setShowTimePicker] = useState<boolean>(false);
@@ -176,7 +365,7 @@ export const ActionModal: React.FC<ActionModalProps> = ({
       return;
     }
 
-    if (type === 'income' || ((type === 'expense' || type === 'quick_add') && transactionSubtype === 'income')) {
+    if (type === 'income' || ((type === 'expense' || type === 'quick_add' || (type === 'qr' && qrExpenseMode)) && transactionSubtype === 'income')) {
       if (onSubmitIncome) {
         onSubmitIncome({
           title: title || 'Khoản thu nhập',
@@ -188,7 +377,7 @@ export const ActionModal: React.FC<ActionModalProps> = ({
         });
       }
       onClose();
-    } else if (type === 'expense' || type === 'quick_add') {
+    } else if (type === 'expense' || type === 'quick_add' || (type === 'qr' && qrExpenseMode)) {
       if (transactionSubtype !== 'income') {
         const sourceW = activeWallets.find((w) => w.id === fromWalletId);
         if (!sourceW) {
@@ -349,36 +538,103 @@ export const ActionModal: React.FC<ActionModalProps> = ({
                   </View>
                 )}
 
-                {type === 'qr' ? (
+                {type === 'qr' && !qrExpenseMode ? (
                   <View style={styles.qrContainer}>
+                    {Boolean(qrError) && (
+                      <View style={[styles.errorBanner, { width: '100%', marginBottom: 12 }]}>
+                        <Text style={styles.errorText}>⚠️ {qrError}</Text>
+                      </View>
+                    )}
+
                     <View style={styles.qrBox}>
-                      {!scanned ? (
+                      {qrMode === 'camera' && Platform.OS === 'web' ? (
+                        <View style={{ width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center' }}>
+                          <video
+                            ref={videoRef}
+                            style={{ width: '100%', height: 190, borderRadius: 12, objectFit: 'cover' }}
+                            playsInline
+                            muted
+                          />
+                          <Text style={[styles.qrInstructions, { marginTop: 8 }]}>
+                            Đưa mã QR vào khung hình để tự động quét...
+                          </Text>
+                        </View>
+                      ) : !scanned ? (
                         <>
-                          <QrCode size={96} color="#056839" />
+                          <QrCode size={88} color="#056839" />
                           <Text style={styles.qrInstructions}>
-                            Di chuyển camera đến mã VietQR / MoMo của hoá đơn
+                            Quét trực tiếp bằng Camera hoặc chọn ảnh mã QR từ Thư viện ảnh
                           </Text>
                         </>
                       ) : (
                         <View style={styles.qrSuccess}>
-                          <Check size={64} color="#059669" strokeWidth={3} />
-                          <Text style={styles.qrSuccessTitle}>Đã quét thành công!</Text>
+                          <Check size={56} color="#059669" strokeWidth={3} />
+                          <Text style={styles.qrSuccessTitle}>Đã giải mã QR!</Text>
                           <Text style={styles.qrSuccessSub}>
-                            Hoá đơn Siêu thị Bách Hoá Xanh - 450.000 đ
+                            {qrResult?.title || 'Mã QR hợp lệ'}
+                            {qrResult?.amount ? ` • ${qrResult.amount.toLocaleString('vi-VN')} đ` : ''}
                           </Text>
+                          {Boolean(qrResult?.raw) && (
+                            <Text style={[styles.qrSuccessSub, { fontSize: 10, color: '#94A3B8' }]} numberOfLines={2}>
+                              {qrResult?.raw}
+                            </Text>
+                          )}
                         </View>
                       )}
                     </View>
 
-                    <TouchableOpacity
-                      onPress={() => setScanned(!scanned)}
-                      style={styles.qrButton}
-                      activeOpacity={0.8}
-                    >
-                      <Text style={styles.qrButtonText}>
-                        {scanned ? 'Quét lại' : 'Mô phỏng Quét thành công'}
-                      </Text>
-                    </TouchableOpacity>
+                    {!scanned ? (
+                      <View style={styles.qrActionRow}>
+                        <TouchableOpacity
+                          onPress={handleStartCameraScan}
+                          style={[styles.qrButton, { flex: 1, flexDirection: 'row', justifyContent: 'center', gap: 6 }]}
+                          activeOpacity={0.8}
+                        >
+                          <Camera size={16} color="#FFFFFF" />
+                          <Text style={styles.qrButtonText}>Quét Camera</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          onPress={handlePickQrFromGallery}
+                          style={[styles.qrGalleryBtn, { flex: 1, flexDirection: 'row', justifyContent: 'center', gap: 6 }]}
+                          activeOpacity={0.8}
+                        >
+                          <ImageIcon size={16} color="#056839" />
+                          <Text style={styles.qrGalleryBtnText}>Ảnh từ Gallery</Text>
+                        </TouchableOpacity>
+                      </View>
+                    ) : (
+                      <View style={styles.qrActionRow}>
+                        <TouchableOpacity
+                          onPress={() => {
+                            setScanned(false);
+                            setQrResult(null);
+                            setQrMode('idle');
+                          }}
+                          style={[styles.qrGalleryBtn, { flex: 1, alignItems: 'center' }]}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={styles.qrGalleryBtnText}>Quét lại</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          onPress={() => {
+                            if (qrResult?.amount) {
+                              setAmount(qrResult.amount.toLocaleString('vi-VN'));
+                            }
+                            if (qrResult?.title) {
+                              setTitle(qrResult.title);
+                            }
+                            setTransactionSubtype('expense');
+                            setQrExpenseMode(true);
+                          }}
+                          style={[styles.qrButton, { flex: 1.4, alignItems: 'center' }]}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={styles.qrButtonText}>Tạo khoản chi này</Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
                   </View>
                 ) : (
                   <View style={styles.form}>
@@ -482,7 +738,7 @@ export const ActionModal: React.FC<ActionModalProps> = ({
                     </View>
 
                     {/* Expense / Income title */}
-                    {(type === 'expense' || type === 'quick_add' || type === 'income') && (
+                    {(type === 'expense' || type === 'quick_add' || type === 'income' || (type === 'qr' && qrExpenseMode)) && (
                       <View style={styles.fieldGroup}>
                         <Text style={styles.label}>
                           {transactionSubtype === 'income' ? 'Nội dung khoản thu' : 'Tên khoản chi / Nội dung'}
@@ -502,7 +758,7 @@ export const ActionModal: React.FC<ActionModalProps> = ({
                     )}
 
                     {/* Expense source / Income destination wallet */}
-                    {(type === 'expense' || type === 'quick_add' || type === 'income') && (
+                    {(type === 'expense' || type === 'quick_add' || type === 'income' || (type === 'qr' && qrExpenseMode)) && (
                       <View style={styles.fieldGroup}>
                         <Text style={styles.label}>
                           {transactionSubtype === 'income'
@@ -583,7 +839,7 @@ export const ActionModal: React.FC<ActionModalProps> = ({
                     )}
 
                     {/* Category Selector */}
-                    {(type === 'expense' || type === 'quick_add' || type === 'income') && (
+                    {(type === 'expense' || type === 'quick_add' || type === 'income' || (type === 'qr' && qrExpenseMode)) && (
                       <View style={styles.fieldGroup}>
                         <Text style={styles.label}>Hạng mục danh mục</Text>
                         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
@@ -756,16 +1012,38 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   qrButton: {
-    marginTop: 20,
+    marginTop: 16,
     backgroundColor: '#056839',
-    paddingHorizontal: 24,
-    paddingVertical: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 13,
     borderRadius: 14,
+    alignItems: 'center',
   },
   qrButtonText: {
     color: '#FFFFFF',
     fontWeight: '700',
-    fontSize: 14,
+    fontSize: 13,
+  },
+  qrActionRow: {
+    flexDirection: 'row',
+    gap: 10,
+    width: '100%',
+    alignItems: 'center',
+  },
+  qrGalleryBtn: {
+    marginTop: 16,
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    paddingHorizontal: 16,
+    paddingVertical: 13,
+    borderRadius: 14,
+    alignItems: 'center',
+  },
+  qrGalleryBtnText: {
+    color: '#056839',
+    fontWeight: '700',
+    fontSize: 13,
   },
   form: {
     gap: 16,

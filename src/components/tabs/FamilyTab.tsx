@@ -203,6 +203,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.04,
@@ -210,6 +211,7 @@ const styles = StyleSheet.create({
     elevation: 1,
   },
   memberLeft: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
@@ -244,6 +246,8 @@ const styles = StyleSheet.create({
   },
   roleTagBox: {
     alignItems: 'flex-end',
+    justifyContent: 'center',
+    flexShrink: 0,
   },
   roleBadge: {
     paddingHorizontal: 8,

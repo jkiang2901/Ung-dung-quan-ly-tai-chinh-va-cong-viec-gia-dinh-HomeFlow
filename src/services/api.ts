@@ -485,6 +485,46 @@ class ApiService {
         method: 'DELETE',
       }),
   };
+
+  // --- 8. SUPPORT REQUESTS API (Gửi yêu cầu hỗ trợ / yêu cầu xóa tài khoản) ---
+  requests = {
+    listMy: () =>
+      this.request<{ success: boolean; data: any[] }>('/requests/my'),
+    create: (payload: { type: 'delete_account' | 'support' | 'feature' | 'other'; title: string; message: string }) =>
+      this.request<{ success: boolean; message: string; data: any }>('/requests', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+  };
+
+  // --- 9. SPENDING PLANS API (Kế hoạch / Lịch chi tiêu định kỳ) ---
+  plans = {
+    list: () => this.request<{ success: boolean; data: any[] }>('/plans'),
+    create: (payload: {
+      title: string;
+      amount: number;
+      category?: string;
+      wallet_id?: string;
+      wallet_name?: string;
+      household_id?: string;
+      frequency?: 'monthly' | 'weekly' | 'yearly' | 'once';
+      next_due_date: string;
+      note?: string;
+    }) =>
+      this.request<{ success: boolean; message: string; data: any }>('/plans', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    pay: (id: string, payload?: { wallet_id?: string }) =>
+      this.request<{ success: boolean; message: string; data: any }>(`/plans/${id}/pay`, {
+        method: 'POST',
+        body: JSON.stringify(payload || {}),
+      }),
+    delete: (id: string) =>
+      this.request<{ success: boolean; message: string }>(`/plans/${id}`, {
+        method: 'DELETE',
+      }),
+  };
 }
 
 export const mapBackendDebtToUi = (d: any): import('../types').DebtItem => ({

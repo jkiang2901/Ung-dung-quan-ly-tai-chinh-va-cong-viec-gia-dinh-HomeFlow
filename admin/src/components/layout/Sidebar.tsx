@@ -2,17 +2,13 @@ import React from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
-  Users,
   Home,
-  ArrowLeftRight,
-  Scale,
-  CheckSquare,
-  BarChart3,
   Settings,
   ShieldCheck,
   ChevronRight,
   Database,
   ExternalLink,
+  MessageSquareMore,
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -20,47 +16,17 @@ interface SidebarProps {
   onCloseMobile?: () => void;
 }
 
-const navItems = [
+const navItems: Array<{ path: string; label: string; icon: React.ComponentType<{ className?: string }>; badge?: string; count?: string }> = [
   {
     path: '/',
-    label: 'Dashboard tổng quan',
+    label: 'Dashboard lưu lượng',
     icon: LayoutDashboard,
-    badge: 'Mới',
+    badge: 'Bảo mật',
   },
   {
-    path: '/users',
-    label: 'Quản lý người dùng',
-    icon: Users,
-    count: '8',
-  },
-  {
-    path: '/households',
-    label: 'Quản lý gia đình',
-    icon: Home,
-    count: '3',
-  },
-  {
-    path: '/transactions',
-    label: 'Quản lý giao dịch',
-    icon: ArrowLeftRight,
-    count: '142',
-  },
-  {
-    path: '/debts',
-    label: 'Quản lý công nợ',
-    icon: Scale,
-    count: '5',
-  },
-  {
-    path: '/tasks',
-    label: 'Quản lý công việc',
-    icon: CheckSquare,
-    count: '12',
-  },
-  {
-    path: '/reports',
-    label: 'Thống kê & báo cáo',
-    icon: BarChart3,
+    path: '/requests',
+    label: 'Yêu cầu khách hàng',
+    icon: MessageSquareMore,
   },
   {
     path: '/settings',

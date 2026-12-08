@@ -22,7 +22,10 @@ import {
   Copy,
   Check,
   RefreshCw,
+  QrCode,
 } from 'lucide-react-native';
+import Svg, { Path } from 'react-native-svg';
+import QRCode from 'qrcode';
 import type { FamilyMember, FamilyInvitation, RoleType } from '../../types';
 import { api } from '../../services/api';
 
@@ -51,7 +54,7 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({
   onCancelInvitation,
   onInviteLinkGenerated,
 }) => {
-  const [tab, setTab] = useState<'link' | 'email'>('link');
+  const [tab, setTab] = useState<'link' | 'qr' | 'email'>('link');
   const [email, setEmail] = useState('');
   const [selectedRole, setSelectedRole] = useState<RoleType>('MEMBER');
   const [error, setError] = useState<string | null>(null);
@@ -62,6 +65,26 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({
   const [copied, setCopied] = useState<boolean>(false);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
 
+  // Tạo SVG path cho mã QR từ generatedLink (chạy offline trên cả Web & Mobile)
+  const qrData = React.useMemo(() => {
+    if (!generatedLink) return null;
+    try {
+      const qr = QRCode.create(generatedLink, { errorCorrectionLevel: 'M' });
+      const size = qr.modules.size;
+      const data = qr.modules.data;
+      let path = '';
+      for (let r = 0; r < size; r++) {
+        for (let c = 0; c < size; c++) {
+          if (data[r * size + c]) {
+            path += `M${c},${r}h1v1h-1z`;
+          }
+        }
+      }
+      return { size, path };
+    } catch {
+      return null;
+    }
+  }, [generatedLink]);
   // Reset or create link on open
   useEffect(() => {
     if (visible) {
@@ -197,12 +220,22 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({
                 </TouchableOpacity>
 
                 <TouchableOpacity
+                  onPress={() => setTab('qr')}
+                  style={[styles.tabBtn, tab === 'qr' && styles.tabBtnActive]}
+                >
+                  <QrCode size={16} color={tab === 'qr' ? '#056839' : '#64748B'} />
+                  <Text style={[styles.tabText, tab === 'qr' && styles.tabTextActive]}>
+                    Mã QR
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
                   onPress={() => setTab('email')}
                   style={[styles.tabBtn, tab === 'email' && styles.tabBtnActive]}
                 >
                   <Mail size={16} color={tab === 'email' ? '#056839' : '#64748B'} />
                   <Text style={[styles.tabText, tab === 'email' && styles.tabTextActive]}>
-                    Mời qua Email
+                    Email
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -293,8 +326,58 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({
                           )}
                         </TouchableOpacity>
                       </View>
+                    ) : tab === 'qr' ? (
+                      /* Tab 2: QR Code Invite */
+                      <View style={styles.qrContainer}>
+                        <Text style={styles.label}>Quét mã QR để tham gia gia đình</Text>
+                        <View style={styles.qrBox}>
+                          {qrData ? (
+                            <Svg
+                              width={190}
+                              height={190}
+                              viewBox={`-2 -2 ${qrData.size + 4} ${qrData.size + 4}`}
+                            >
+                              <Path d={qrData.path} fill="#0F172A" />
+                            </Svg>
+                          ) : (
+                            <Text style={styles.qrPlaceholder}>
+                              {isGenerating ? 'Đang tạo mã QR...' : 'Chưa có mã QR'}
+                            </Text>
+                          )}
+                        </View>
+                        <Text style={styles.qrHint}>
+                          Người thân chỉ cần quét mã QR bằng camera điện thoại để mở trang đăng ký / xác nhận tham gia gia đình (hiệu lực 7 ngày).
+                        </Text>
+                        <View style={styles.qrActionRow}>
+                          <TouchableOpacity
+                            onPress={() => handleGenerateLink(selectedRole)}
+                            style={styles.qrRefreshBtn}
+                            activeOpacity={0.8}
+                          >
+                            <RefreshCw size={15} color="#056839" />
+                            <Text style={styles.qrRefreshText}>Tạo mã mới</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            onPress={handleCopyLink}
+                            style={[styles.copyBtn, { flex: 1 }, copied && styles.copyBtnSuccess]}
+                            activeOpacity={0.8}
+                          >
+                            {copied ? (
+                              <>
+                                <Check size={16} color="#FFFFFF" strokeWidth={2.8} />
+                                <Text style={styles.copyBtnText}>Đã sao chép!</Text>
+                              </>
+                            ) : (
+                              <>
+                                <Copy size={16} color="#FFFFFF" strokeWidth={2.2} />
+                                <Text style={styles.copyBtnText}>Sao chép link QR</Text>
+                              </>
+                            )}
+                          </TouchableOpacity>
+                        </View>
+                      </View>
                     ) : (
-                      /* Tab 2: Email Invite */
+                      /* Tab 3: Email Invite */
                       <View style={styles.emailContainer}>
                         <View style={styles.fieldGroup}>
                           <Text style={styles.label}>Email người thân (*)</Text>
@@ -706,5 +789,53 @@ const styles = StyleSheet.create({
   },
   cancelInvBtn: {
     padding: 6,
+  },
+  qrContainer: {
+    gap: 12,
+    alignItems: 'center',
+  },
+  qrBox: {
+    padding: 16,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 222,
+    minWidth: 222,
+  },
+  qrPlaceholder: {
+    fontSize: 13,
+    color: '#64748B',
+    fontWeight: '600',
+  },
+  qrHint: {
+    fontSize: 12,
+    color: '#64748B',
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  qrActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    width: '100%',
+  },
+  qrRefreshBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    borderRadius: 14,
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+  },
+  qrRefreshText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#056839',
   },
 });

@@ -16,15 +16,35 @@ import {
   CreditCard,
   Edit2,
   Trash2,
+  CalendarClock,
+  BarChart3,
+  CheckCircle2,
 } from 'lucide-react-native';
 import type { FamilyMember, Wallet, Transaction, RoleType } from '../../types';
 import { useTheme } from '../../context/ThemeContext';
+import { StatisticsTab } from './StatisticsTab';
+import { SpendingPlanModal } from '../modals/SpendingPlanModal';
+
+export interface SpendingPlanItem {
+  id: string;
+  title: string;
+  amount: number;
+  category: string;
+  walletId?: string;
+  walletName?: string;
+  frequency: 'monthly' | 'weekly' | 'yearly' | 'once';
+  nextDueDate: string;
+  note?: string;
+  isActive: boolean;
+}
 
 interface WalletTabProps {
   fundBalance: number;
+  fundWalletId?: string | null;
   wallets: Wallet[];
   transactions: Transaction[];
   members: FamilyMember[];
+  spendingPlans?: SpendingPlanItem[];
   userRole: RoleType;
   onOpenDeposit: () => void;
   onOpenTransfer: () => void;
@@ -33,14 +53,28 @@ interface WalletTabProps {
   onOpenDeleteWallet: (wallet: Wallet) => void;
   onOpenStatement: () => void;
   onOpenBudgetLimits: () => void;
+  onCreatePlan?: (data: {
+    title: string;
+    amount: number;
+    category: string;
+    walletId: string;
+    walletName: string;
+    frequency: 'monthly' | 'weekly' | 'yearly' | 'once';
+    nextDueDate: string;
+    note: string;
+  }) => void;
+  onPayPlan?: (planId: string) => void;
+  onDeletePlan?: (planId: string) => void;
   initialHideBalance?: boolean;
 }
 
 export const WalletTab: React.FC<WalletTabProps> = ({
   fundBalance,
+  fundWalletId,
   wallets,
   transactions,
   members,
+  spendingPlans = [],
   userRole,
   onOpenDeposit,
   onOpenTransfer,
@@ -49,10 +83,15 @@ export const WalletTab: React.FC<WalletTabProps> = ({
   onOpenDeleteWallet,
   onOpenStatement,
   onOpenBudgetLimits,
+  onCreatePlan,
+  onPayPlan,
+  onDeletePlan,
   initialHideBalance = false,
 }) => {
   const { colors } = useTheme();
   const [showBalance, setShowBalance] = useState<boolean>(!initialHideBalance);
+  const [subTab, setSubTab] = useState<'wallets' | 'plans' | 'statistics'>('wallets');
+  const [planModalVisible, setPlanModalVisible] = useState(false);
 
   React.useEffect(() => {
     setShowBalance(!initialHideBalance);
@@ -123,6 +162,127 @@ export const WalletTab: React.FC<WalletTabProps> = ({
   };
 
   return (
+    <View style={styles.container}>
+      {/* Sub-tabs trong Ví tiền: Ví & Quỹ chung | Kế hoạch chi | Thống kê */}
+      <View style={styles.subTabBar}>
+        <TouchableOpacity
+          onPress={() => setSubTab('wallets')}
+          style={[styles.subTabBtn, subTab === 'wallets' && { backgroundColor: colors.primary }]}
+        >
+          <PiggyBank size={14} color={subTab === 'wallets' ? '#FFFFFF' : '#64748B'} />
+          <Text style={[styles.subTabText, subTab === 'wallets' && styles.subTabTextActive]}>
+            Ví & Quỹ chung
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          onPress={() => setSubTab('plans')}
+          style={[styles.subTabBtn, subTab === 'plans' && { backgroundColor: colors.primary }]}
+        >
+          <CalendarClock size={14} color={subTab === 'plans' ? '#FFFFFF' : '#64748B'} />
+          <Text style={[styles.subTabText, subTab === 'plans' && styles.subTabTextActive]}>
+            Kế hoạch chi
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          onPress={() => setSubTab('statistics')}
+          style={[styles.subTabBtn, subTab === 'statistics' && { backgroundColor: colors.primary }]}
+        >
+          <BarChart3 size={14} color={subTab === 'statistics' ? '#FFFFFF' : '#64748B'} />
+          <Text style={[styles.subTabText, subTab === 'statistics' && styles.subTabTextActive]}>
+            Thống kê
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {subTab === 'statistics' ? (
+        <StatisticsTab transactions={transactions} />
+      ) : subTab === 'plans' ? (
+        <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+          <View style={styles.planHeaderRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.sectionTitle}>Kế hoạch & Lịch chi tiêu định kỳ</Text>
+              <Text style={styles.sectionSubtitle}>
+                Lên lịch tiền phòng trọ, điện nước, internet hàng tháng để ghi chi nhanh chóng.
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => setPlanModalVisible(true)}
+              style={[styles.addWalletBtn, { backgroundColor: colors.primary }]}
+              activeOpacity={0.8}
+            >
+              <Plus size={14} color="#FFFFFF" strokeWidth={3} />
+              <Text style={styles.addWalletBtnText}>Lên lịch</Text>
+            </TouchableOpacity>
+          </View>
+
+          {spendingPlans.length === 0 ? (
+            <View style={styles.emptyBox}>
+              <CalendarClock size={28} color="#94A3B8" />
+              <Text style={styles.emptyText}>
+                Chưa có kế hoạch chi tiêu nào. Bấm "+ Lên lịch" để thêm tiền phòng trọ, điện nước định kỳ!
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.subWalletList}>
+              {spendingPlans.map((plan) => {
+                const freqLabel =
+                  plan.frequency === 'monthly'
+                    ? 'Hàng tháng'
+                    : plan.frequency === 'weekly'
+                    ? 'Hàng tuần'
+                    : plan.frequency === 'yearly'
+                    ? 'Hàng năm'
+                    : 'Một lần';
+                const dueDisplay = plan.nextDueDate
+                  ? new Date(plan.nextDueDate).toLocaleDateString('vi-VN')
+                  : '—';
+                return (
+                  <View key={plan.id} style={styles.walletItemCard}>
+                    <View style={[styles.subWalletIconBox, { backgroundColor: '#ECFDF5' }]}>
+                      <CalendarClock size={20} color="#056839" />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <View style={styles.walletTitleRow}>
+                        <Text style={styles.subWalletTitle}>{plan.title}</Text>
+                        <View style={styles.typeTag}>
+                          <Text style={styles.typeTagText}>{freqLabel}</Text>
+                        </View>
+                      </View>
+                      <Text style={styles.subWalletBalance}>{formatMoney(plan.amount)} đ</Text>
+                      <Text style={styles.subWalletOwner}>
+                        Hạn: {dueDisplay}{plan.walletName ? ` • ${plan.walletName}` : ''}
+                      </Text>
+                    </View>
+                    <View style={{ gap: 6, alignItems: 'flex-end' }}>
+                      {onPayPlan && plan.isActive && (
+                        <TouchableOpacity
+                          onPress={() => onPayPlan(plan.id)}
+                          style={[styles.planPayBtn, { backgroundColor: colors.primary }]}
+                          activeOpacity={0.8}
+                        >
+                          <CheckCircle2 size={13} color="#FFFFFF" />
+                          <Text style={styles.planPayBtnText}>Ghi chi</Text>
+                        </TouchableOpacity>
+                      )}
+                      {onDeletePlan && (
+                        <TouchableOpacity
+                          onPress={() => onDeletePlan(plan.id)}
+                          style={styles.iconBtn}
+                          activeOpacity={0.7}
+                        >
+                          <Trash2 size={15} color="#DC2626" />
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          )}
+        </ScrollView>
+      ) : (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       {/* 1. Header Hero Card: QUỸ GIA ĐÌNH CHUNG */}
       <View style={[styles.heroCard, { backgroundColor: colors.primary, shadowColor: colors.shadow }]}>
@@ -138,10 +298,16 @@ export const WalletTab: React.FC<WalletTabProps> = ({
                 <Text style={styles.officialText}>Quỹ chung chính thức</Text>
               </View>
             </View>
+          </View>
 
+          <View style={styles.amountRow}>
+            <Text style={styles.heroAmount}>
+              {showBalance ? formatMoney(fundBalance) : '••••••••'}
+            </Text>
+            <Text style={styles.currencySymbol}>đ</Text>
             <TouchableOpacity
               onPress={() => setShowBalance(!showBalance)}
-              style={styles.eyeButton}
+              style={[styles.eyeButton, { marginLeft: 10 }]}
               activeOpacity={0.7}
             >
               {showBalance ? (
@@ -150,13 +316,6 @@ export const WalletTab: React.FC<WalletTabProps> = ({
                 <EyeOff size={16} color="#A7F3D0" />
               )}
             </TouchableOpacity>
-          </View>
-
-          <View style={styles.amountRow}>
-            <Text style={styles.heroAmount}>
-              {showBalance ? formatMoney(fundBalance) : '••••••••'}
-            </Text>
-            <Text style={styles.currencySymbol}>đ</Text>
           </View>
 
           <View style={styles.heroFooter}>
@@ -324,12 +483,72 @@ export const WalletTab: React.FC<WalletTabProps> = ({
         </View>
       </View>
     </ScrollView>
+      )}
+
+      {onCreatePlan && (
+        <SpendingPlanModal
+          visible={planModalVisible}
+          wallets={wallets}
+          fundBalance={fundBalance}
+          fundWalletId={fundWalletId}
+          onClose={() => setPlanModalVisible(false)}
+          onSubmit={onCreatePlan}
+        />
+      )}
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  subTabBar: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 6,
+  },
+  subTabBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 9,
+    paddingHorizontal: 8,
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  subTabText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#64748B',
+  },
+  subTabTextActive: {
+    color: '#FFFFFF',
+  },
+  planHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  planPayBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+  },
+  planPayBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   content: {
     padding: 16,

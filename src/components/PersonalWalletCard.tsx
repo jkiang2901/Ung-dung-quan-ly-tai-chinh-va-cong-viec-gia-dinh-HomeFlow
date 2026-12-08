@@ -51,18 +51,6 @@ export const PersonalWalletCard: React.FC<PersonalWalletCardProps> = ({
             <Text style={[styles.officialText, { color: colors.textLight }]}>Tài khoản riêng</Text>
           </View>
         </View>
-
-        <TouchableOpacity
-          onPress={() => setShowBalance(!showBalance)}
-          style={styles.eyeButton}
-          activeOpacity={0.7}
-        >
-          {showBalance ? (
-            <Eye size={16} color="#A7F3D0" />
-          ) : (
-            <EyeOff size={16} color="#A7F3D0" />
-          )}
-        </TouchableOpacity>
       </View>
 
       {/* Main Balance Display */}
@@ -73,6 +61,17 @@ export const PersonalWalletCard: React.FC<PersonalWalletCardProps> = ({
             {showBalance ? formatMoney(balance) : '••••••••'}
           </Text>
           <Text style={styles.currencySymbol}>đ</Text>
+          <TouchableOpacity
+            onPress={() => setShowBalance(!showBalance)}
+            style={[styles.eyeButton, { marginLeft: 10 }]}
+            activeOpacity={0.7}
+          >
+            {showBalance ? (
+              <Eye size={16} color="#A7F3D0" />
+            ) : (
+              <EyeOff size={16} color="#A7F3D0" />
+            )}
+          </TouchableOpacity>
         </View>
       </View>
 

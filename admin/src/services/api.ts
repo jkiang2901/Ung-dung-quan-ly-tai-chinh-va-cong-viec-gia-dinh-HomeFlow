@@ -12,6 +12,7 @@ export interface AdminUser {
 export interface AdminOverview {
   stats: {
     users: number;
+    totalRegisteredUsers?: number;
     households: number;
     accounts: number;
     transactions: number;
@@ -21,9 +22,11 @@ export interface AdminOverview {
     overdueDebts: number;
     tasks: number;
     completedTasks: number;
+    pendingRequests?: number;
   };
   monthlyCashFlow: Array<{ month: string; income: number; expense: number }>;
   userGrowth: Array<{ month: string; users: number }>;
+  trafficLast7Days?: Array<{ date: string; activeUsers: number; transactions: number }>;
 }
 
 export interface AdminReport {
@@ -103,54 +106,15 @@ export const adminApi = {
   me: () => request<{ success: boolean; user: AdminUser }>('/admin/me'),
   health: () => request<{ status: string }>('/health'),
   overview: () => request<AdminOverview>('/admin/overview'),
-  users: () => request<{ users: UserItem[] }>('/admin/users'),
-  setUserStatus: (id: string, isBanned: boolean) =>
-    request(`/admin/users/${encodeURIComponent(id)}/status`, { method: 'PATCH', body: JSON.stringify({ isBanned }) }),
-  updateUser: (id: string, body: object) =>
-    request<{ profile: { displayName: string; email: string; phone: string } }>(`/admin/users/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) }),
-  deleteUser: (id: string) => request(`/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  households: () => request<{ households: HouseholdItem[] }>('/admin/households'),
-  updateHousehold: (id: string, body: object) =>
-    request(`/admin/households/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) }),
-  deleteHousehold: (id: string) => request(`/admin/households/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  transactions: () => request<{ transactions: TransactionItem[] }>('/admin/transactions'),
-  updateTransaction: (id: string, body: object) =>
-    request(`/admin/transactions/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) }),
-  deleteTransaction: (id: string) => request(`/admin/transactions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  debts: () => request<{ debts: DebtItem[] }>('/admin/debts'),
-  updateDebt: (id: string, body: object) =>
-    request(`/admin/debts/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) }),
-  deleteDebt: (id: string) => request(`/admin/debts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  tasks: () => request<{ tasks: TaskItem[] }>('/admin/tasks'),
-  updateTask: (id: string, body: object) =>
-    request(`/admin/tasks/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) }),
-  deleteTask: (id: string) => request(`/admin/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  reports: (range: string) => request<AdminReport>(`/admin/reports?range=${encodeURIComponent(range)}`),
+  requests: () => request<{ requests: any[] }>('/admin/requests'),
+  updateRequest: (id: string, body: { status: string; adminNote?: string }) =>
+    request<{ success: boolean; request: any }>(`/admin/requests/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
   settings: () => request<{ settings: AdminSettingsData }>('/admin/settings'),
   saveSettings: (settings: AdminSettingsData) => request<{ settings: AdminSettingsData }>('/admin/settings', { method: 'PUT', body: JSON.stringify(settings) }),
   notifications: () => request<{ notifications: AdminNotification[] }>('/admin/notifications'),
-  search: (query: string) => request<{ results: AdminSearchResult[] }>(`/admin/search?q=${encodeURIComponent(query)}`),
-  downloadBackup: async () => {
-    const token = getAdminToken();
-    const response = await fetch(`${API_URL}/admin/backup`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    if (!response.ok) {
-      const body = await response.json().catch(() => null);
-      if (response.status === 401) {
-        clearAdminToken();
-        window.dispatchEvent(new Event('homeflow-admin-unauthorized'));
-      }
-      throw new Error(body?.message || `Không tải được bản sao lưu (${response.status}).`);
-    }
-    const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `homeflow-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    link.click();
-    URL.revokeObjectURL(url);
-  },
 };
 
 export const formatAdminDate = (value?: string) => {

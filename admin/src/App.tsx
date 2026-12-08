@@ -4,13 +4,8 @@ import { AdminLogin } from './pages/AdminLogin';
 import { adminApi, clearAdminToken, getAdminToken, type AdminUser } from './services/api';
 import { AdminLayout } from './components/layout/AdminLayout';
 import { DashboardOverview } from './pages/DashboardOverview';
-import { UsersManagement } from './pages/UsersManagement';
-import { HouseholdsManagement } from './pages/HouseholdsManagement';
-import { TransactionsManagement } from './pages/TransactionsManagement';
-import { DebtsManagement } from './pages/DebtsManagement';
-import { TasksManagement } from './pages/TasksManagement';
-import { AnalyticsReports } from './pages/AnalyticsReports';
 import { AdminSettings } from './pages/AdminSettings';
+import { RequestsManagement } from './pages/RequestsManagement';
 
 export const App: React.FC = () => {
   const [user, setUser] = useState<AdminUser | null>(null);
@@ -71,12 +66,7 @@ export const App: React.FC = () => {
       <Routes>
         <Route path="/" element={<AdminLayout currentUser={user} onLogout={() => { clearAdminToken(); setUser(null); }} />}>
           <Route index element={<DashboardOverview />} />
-          <Route path="users" element={<UsersManagement />} />
-          <Route path="households" element={<HouseholdsManagement />} />
-          <Route path="transactions" element={<TransactionsManagement />} />
-          <Route path="debts" element={<DebtsManagement />} />
-          <Route path="tasks" element={<TasksManagement />} />
-          <Route path="reports" element={<AnalyticsReports />} />
+          <Route path="requests" element={<RequestsManagement />} />
           <Route path="settings" element={<AdminSettings />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>

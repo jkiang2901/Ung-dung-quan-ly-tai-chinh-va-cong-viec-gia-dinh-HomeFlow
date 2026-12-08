@@ -1,6 +1,5 @@
 import type { Transaction, HouseholdTask, ExpenseCategory, FamilyMember, Wallet, CategoryBudget, FamilyInvitation } from './types';
 
-// Dữ liệu ứng dụng hiện tại lấy trực tiếp từ MongoDB Atlas, không sử dụng dữ liệu ảo
 export const INITIAL_MEMBERS: FamilyMember[] = [];
 export const INITIAL_WALLETS: Wallet[] = [];
 export const INITIAL_TRANSACTIONS: Transaction[] = [];

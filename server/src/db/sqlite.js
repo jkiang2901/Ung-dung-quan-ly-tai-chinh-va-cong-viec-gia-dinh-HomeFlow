@@ -77,7 +77,7 @@ export const initSqliteSchema = (db) => {
       id TEXT PRIMARY KEY,
       household_id TEXT NOT NULL,
       invited_by_user_id TEXT NOT NULL,
-      email TEXT NOT NULL,
+      email TEXT,
       role TEXT DEFAULT 'member',
       invite_code TEXT,
       status TEXT DEFAULT 'pending',
@@ -228,5 +228,34 @@ export const initSqliteSchema = (db) => {
     LEFT JOIN transactions t ON a.id = t.account_id
     GROUP BY a.id, a.name, a.type, a.initial_balance;
   `);
+
+  // Migration: cho phép household_invitations.email có thể NULL (với lời mời qua link)
+  const invCols = db.prepare(`PRAGMA table_info(household_invitations)`).all();
+  const emailCol = invCols.find((c) => c.name === 'email');
+  if (emailCol && emailCol.notnull === 1) {
+    db.exec(`
+      PRAGMA foreign_keys = OFF;
+      BEGIN TRANSACTION;
+      CREATE TABLE household_invitations_new (
+        id TEXT PRIMARY KEY,
+        household_id TEXT NOT NULL,
+        invited_by_user_id TEXT NOT NULL,
+        email TEXT,
+        role TEXT DEFAULT 'member',
+        invite_code TEXT,
+        status TEXT DEFAULT 'pending',
+        expires_at TEXT,
+        created_at TEXT,
+        updated_at TEXT,
+        FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE,
+        FOREIGN KEY (invited_by_user_id) REFERENCES profiles(id) ON DELETE CASCADE
+      );
+      INSERT INTO household_invitations_new SELECT * FROM household_invitations;
+      DROP TABLE household_invitations;
+      ALTER TABLE household_invitations_new RENAME TO household_invitations;
+      COMMIT;
+      PRAGMA foreign_keys = ON;
+    `);
+  }
 };
 

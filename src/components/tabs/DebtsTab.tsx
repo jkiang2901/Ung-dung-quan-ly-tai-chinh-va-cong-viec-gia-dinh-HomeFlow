@@ -469,15 +469,6 @@ export const DebtsTab: React.FC<DebtsTabProps> = ({
                         {isLend ? 'Thu nợ' : 'Trả nợ'}
                       </Text>
                     </TouchableOpacity>
-
-                    <TouchableOpacity
-                      onPress={() => handleCopyReminder(item)}
-                      style={styles.secondaryActionBtn}
-                      activeOpacity={0.8}
-                    >
-                      <Share2 size={15} color="#475569" />
-                      <Text style={styles.secondaryActionBtnText}>Nhắc nợ</Text>
-                    </TouchableOpacity>
                   </View>
                 )}
               </View>

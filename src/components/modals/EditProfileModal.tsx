@@ -26,6 +26,9 @@ import {
   Palette,
   BellRing,
   CheckSquare,
+  MessageSquarePlus,
+  Send,
+  Trash2,
 } from 'lucide-react-native';
 import type { AuthUser, Wallet, UserPreferences, ThemeColor } from '../../types';
 import { DEFAULT_USER_PREFERENCES } from '../../types';
@@ -67,7 +70,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
   onProfileUpdated,
   onPreferencesUpdated,
 }) => {
-  const [activeTab, setActiveTab] = useState<'profile' | 'preferences'>('profile');
+  const [activeTab, setActiveTab] = useState<'profile' | 'preferences' | 'requests'>('profile');
 
   // Profile Form States
   const [displayName, setDisplayName] = useState('');
@@ -89,6 +92,60 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  // Customer Support / Account Deletion Request States
+  const [reqType, setReqType] = useState<'delete_account' | 'support' | 'feature' | 'other'>('support');
+  const [reqTitle, setReqTitle] = useState('');
+  const [reqMessage, setReqMessage] = useState('');
+  const [myRequests, setMyRequests] = useState<any[]>([]);
+  const [reqLoading, setReqLoading] = useState(false);
+
+  const loadMyRequests = async () => {
+    try {
+      const res = await api.requests.listMy();
+      if (res.success && Array.isArray(res.data)) {
+        setMyRequests(res.data);
+      }
+    } catch {
+      // ignore if offline
+    }
+  };
+
+  useEffect(() => {
+    if (visible && activeTab === 'requests') {
+      loadMyRequests();
+    }
+  }, [visible, activeTab]);
+
+  const handleSendRequest = async () => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    if (!reqTitle.trim() || !reqMessage.trim()) {
+      setErrorMsg('Vui lòng nhập đầy đủ tiêu đề và nội dung yêu cầu.');
+      return;
+    }
+    setReqLoading(true);
+    try {
+      const res = await api.requests.create({
+        type: reqType,
+        title: reqTitle.trim(),
+        message: reqMessage.trim(),
+      });
+      if (res.success) {
+        setSuccessMsg(res.message || 'Đã gửi yêu cầu thành công!');
+        setReqTitle('');
+        setReqMessage('');
+        await loadMyRequests();
+      } else {
+        setErrorMsg(res.message || 'Không thể gửi yêu cầu.');
+      }
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Lỗi kết nối tới máy chủ.');
+    } finally {
+      setReqLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (currentUser) {
@@ -225,15 +282,45 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
                       activeTab === 'preferences' && { color: previewColors.primary },
                     ]}
                   >
-                    Cài đặt cá nhân hóa
+                    Cá nhân hóa
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={() => {
+                    setErrorMsg(null);
+                    setSuccessMsg(null);
+                    setActiveTab('requests');
+                  }}
+                  style={[
+                    styles.tabBtn,
+                    activeTab === 'requests' && {
+                      borderBottomColor: previewColors.primary,
+                      backgroundColor: '#FFFFFF',
+                    },
+                  ]}
+                >
+                  <MessageSquarePlus size={16} color={activeTab === 'requests' ? previewColors.primary : '#64748B'} />
+                  <Text
+                    style={[
+                      styles.tabText,
+                      activeTab === 'requests' && { color: previewColors.primary },
+                    ]}
+                  >
+                    Yêu cầu
                   </Text>
                 </TouchableOpacity>
               </View>
 
               <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent}>
-                {errorMsg && (
+                {Boolean(errorMsg) && (
                   <View style={styles.errorBox}>
                     <Text style={styles.errorText}>⚠️ {errorMsg}</Text>
+                  </View>
+                )}
+                {Boolean(successMsg) && (
+                  <View style={styles.successBox}>
+                    <Text style={styles.successText}>✅ {successMsg}</Text>
                   </View>
                 )}
 
@@ -339,7 +426,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
                       </View>
                     </View>
                   </View>
-                ) : (
+                ) : activeTab === 'preferences' ? (
                   /* TAB 2: PREFERENCES */
                   <View style={styles.tabContent}>
                     {/* Privacy Section */}
@@ -489,9 +576,150 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
                       </View>
                     </View>
                   </View>
+                ) : (
+                  /* TAB 3: YÊU CẦU HỖ TRỢ & XÓA TÀI KHOẢN */
+                  <View style={styles.tabContent}>
+                    <Text style={styles.sectionLabel}>Loại yêu cầu gửi tới Admin</Text>
+                    <View style={styles.reqTypeGrid}>
+                      {[
+                        { id: 'support' as const, label: 'Hỗ trợ kỹ thuật' },
+                        { id: 'feature' as const, label: 'Góp ý tính năng' },
+                        { id: 'delete_account' as const, label: 'Yêu cầu xóa tài khoản' },
+                        { id: 'other' as const, label: 'Khác' },
+                      ].map((opt) => {
+                        const isSelected = reqType === opt.id;
+                        const isDelete = opt.id === 'delete_account';
+                        return (
+                          <TouchableOpacity
+                            key={opt.id}
+                            onPress={() => {
+                              setReqType(opt.id);
+                              if (isDelete && !reqTitle.trim()) {
+                                setReqTitle('Yêu cầu xóa tài khoản HomeFlow');
+                              }
+                            }}
+                            style={[
+                              styles.reqTypeChip,
+                              isSelected && {
+                                borderColor: isDelete ? '#DC2626' : previewColors.primary,
+                                backgroundColor: isDelete ? '#FEF2F2' : '#ECFDF5',
+                              },
+                            ]}
+                          >
+                            {isDelete && <Trash2 size={13} color={isSelected ? '#DC2626' : '#64748B'} />}
+                            <Text
+                              style={[
+                                styles.reqTypeText,
+                                isSelected && { color: isDelete ? '#DC2626' : previewColors.primary },
+                              ]}
+                            >
+                              {opt.label}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+
+                    {reqType === 'delete_account' && (
+                      <View style={styles.reqWarningBox}>
+                        <Text style={styles.reqWarningText}>
+                          Tài khoản không tự xóa trực tiếp để bảo vệ dữ liệu gia đình. Khi bạn gửi yêu cầu, quản trị viên sẽ xem xét và xử lý khóa/hủy kích hoạt tài khoản cho bạn.
+                        </Text>
+                      </View>
+                    )}
+
+                    <View style={styles.fieldGroup}>
+                      <Text style={styles.label}>Tiêu đề yêu cầu</Text>
+                      <TextInput
+                        value={reqTitle}
+                        onChangeText={setReqTitle}
+                        placeholder="VD: Cần hỗ trợ đồng bộ ví / Yêu cầu xóa tài khoản"
+                        placeholderTextColor="#94A3B8"
+                        style={styles.reqInput}
+                      />
+                    </View>
+
+                    <View style={styles.fieldGroup}>
+                      <Text style={styles.label}>Nội dung chi tiết / Lý do</Text>
+                      <TextInput
+                        value={reqMessage}
+                        onChangeText={setReqMessage}
+                        placeholder="Mô tả chi tiết vấn đề hoặc lý do bạn muốn gửi yêu cầu..."
+                        placeholderTextColor="#94A3B8"
+                        multiline
+                        numberOfLines={4}
+                        style={[styles.reqInput, { minHeight: 92, textAlignVertical: 'top' }]}
+                      />
+                    </View>
+
+                    <TouchableOpacity
+                      onPress={handleSendRequest}
+                      disabled={reqLoading}
+                      style={[
+                        styles.saveBtn,
+                        { backgroundColor: reqType === 'delete_account' ? '#DC2626' : previewColors.primary },
+                        reqLoading && { opacity: 0.7 },
+                      ]}
+                      activeOpacity={0.8}
+                    >
+                      {reqLoading ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          <Send size={15} color="#FFFFFF" />
+                          <Text style={styles.saveBtnText}>Gửi yêu cầu tới Admin</Text>
+                        </View>
+                      )}
+                    </TouchableOpacity>
+
+                    {myRequests.length > 0 && (
+                      <View style={{ marginTop: 12, gap: 8 }}>
+                        <Text style={styles.sectionLabel}>Yêu cầu đã gửi ({myRequests.length})</Text>
+                        {myRequests.map((item) => {
+                          const statusLabel =
+                            item.status === 'approved'
+                              ? 'Đã duyệt'
+                              : item.status === 'rejected'
+                              ? 'Từ chối'
+                              : item.status === 'resolved'
+                              ? 'Đã giải quyết'
+                              : item.status === 'in_progress'
+                              ? 'Đang xử lý'
+                              : 'Chờ xử lý';
+                          const statusBg =
+                            item.status === 'approved' || item.status === 'resolved'
+                              ? '#ECFDF5'
+                              : item.status === 'rejected'
+                              ? '#FEF2F2'
+                              : '#FEF3C7';
+                          const statusColor =
+                            item.status === 'approved' || item.status === 'resolved'
+                              ? '#056839'
+                              : item.status === 'rejected'
+                              ? '#DC2626'
+                              : '#D97706';
+                          return (
+                            <View key={item.id} style={styles.myReqCard}>
+                              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                                <Text style={styles.myReqTitle} numberOfLines={1}>{item.title}</Text>
+                                <View style={[styles.myReqBadge, { backgroundColor: statusBg }]}>
+                                  <Text style={[styles.myReqBadgeText, { color: statusColor }]}>{statusLabel}</Text>
+                                </View>
+                              </View>
+                              <Text style={styles.myReqMsg}>{item.message}</Text>
+                              {Boolean(item.admin_note) && (
+                                <Text style={styles.myReqAdminNote}>Phản hồi Admin: {item.admin_note}</Text>
+                              )}
+                            </View>
+                          );
+                        })}
+                      </View>
+                    )}
+                  </View>
                 )}
 
-                {/* Actions */}
+                {/* Actions (only for Profile / Preferences tabs) */}
+                {activeTab !== 'requests' && (
                 <View style={styles.buttonRow}>
                   <TouchableOpacity
                     onPress={onClose}
@@ -519,6 +747,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
                     )}
                   </TouchableOpacity>
                 </View>
+                )}
               </ScrollView>
             </View>
           </TouchableWithoutFeedback>
@@ -831,5 +1060,94 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '800',
     color: '#FFFFFF',
+  },
+  successBox: {
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 12,
+  },
+  successText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#056839',
+  },
+  reqTypeGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  reqTypeChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#F8FAFC',
+  },
+  reqTypeText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  reqWarningBox: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 12,
+    padding: 10,
+  },
+  reqWarningText: {
+    fontSize: 12,
+    color: '#B91C1C',
+    lineHeight: 18,
+  },
+  reqInput: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: '#0F172A',
+  },
+  myReqCard: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    padding: 12,
+    gap: 4,
+  },
+  myReqTitle: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  myReqBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  myReqBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  myReqMsg: {
+    fontSize: 12,
+    color: '#475569',
+  },
+  myReqAdminNote: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#056839',
+    marginTop: 2,
   },
 });

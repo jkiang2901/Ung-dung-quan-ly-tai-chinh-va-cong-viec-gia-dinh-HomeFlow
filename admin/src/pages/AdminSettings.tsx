@@ -85,16 +85,6 @@ export const AdminSettings: React.FC = () => {
     }
   };
 
-  const downloadBackup = async () => {
-    setActionError('');
-    try {
-      await adminApi.downloadBackup();
-      setSavedNotice('Đã tải bản xuất JSON của dữ liệu hiện có.');
-    } catch (reason) {
-      setActionError(reason instanceof Error ? reason.message : 'Không tạo được bản xuất dữ liệu.');
-    }
-  };
-
   return (
     <div className="space-y-8 animate-fadeIn">
       {loading && <p className="rounded-xl bg-white p-4 text-sm text-slate-500">Đang tải cài đặt…</p>}
@@ -432,38 +422,11 @@ export const AdminSettings: React.FC = () => {
           </div>
           {connectionStatus && <p className="text-xs text-slate-500">{connectionStatus}</p>}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="p-4 rounded-xl border border-slate-200 flex flex-col justify-between">
-              <div>
-                <span className="text-xs font-bold text-slate-500 uppercase">Sao lưu tự động</span>
-                <h4 className="text-base font-bold text-slate-800 mt-1">Định kỳ mỗi 24 giờ</h4>
-                <p className="text-xs text-slate-500 mt-1">Bản sao lưu gần nhất: Hôm nay lúc 02:00:15 GMT+7</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => void downloadBackup()}
-                className="mt-4 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-blue-50 text-blue-600 hover:bg-blue-100 font-semibold text-xs transition-colors"
-              >
-                <RefreshCw className="w-4 h-4" />
-                Xuất bản sao JSON ngay
-              </button>
-            </div>
-
-            <div className="p-4 rounded-xl border border-slate-200 flex flex-col justify-between">
-              <div>
-                <span className="text-xs font-bold text-slate-500 uppercase">Xuất cơ sở dữ liệu</span>
-                <h4 className="text-base font-bold text-slate-800 mt-1">Xuất JSON các collection</h4>
-                <p className="text-xs text-slate-500 mt-1">Tải dữ liệu hệ thống về máy; đây không phải snapshot do MongoDB Atlas quản lý.</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => void downloadBackup()}
-                className="mt-4 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 font-semibold text-xs transition-colors"
-              >
-                <Download className="w-4 h-4" />
-                Tải bản sao lưu JSON
-              </button>
-            </div>
+          <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/70">
+            <h4 className="text-sm font-bold text-emerald-900">Chính sách bảo mật dữ liệu người dùng</h4>
+            <p className="text-xs text-emerald-800 mt-1">
+              Hệ thống không cho phép xuất dữ liệu tài chính cá nhân, ví tiền hay giao dịch riêng tư của người dùng từ trang quản trị.
+            </p>
           </div>
         </div>
       )}
