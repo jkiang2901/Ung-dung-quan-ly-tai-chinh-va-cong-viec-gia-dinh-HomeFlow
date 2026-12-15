@@ -52,22 +52,26 @@ export const PersonalWalletCard: React.FC<PersonalWalletCardProps> = ({
           </View>
         </View>
 
-        <TouchableOpacity
-          onPress={() => setShowBalance(!showBalance)}
-          style={styles.eyeButton}
-          activeOpacity={0.7}
-        >
-          {showBalance ? (
-            <Eye size={16} color="#A7F3D0" />
-          ) : (
-            <EyeOff size={16} color="#A7F3D0" />
-          )}
-        </TouchableOpacity>
       </View>
 
       {/* Main Balance Display */}
       <View style={styles.balanceContainer}>
-        <Text style={styles.balanceLabel}>Số dư khả dụng</Text>
+        <View style={styles.balanceLabelRow}>
+          <Text style={styles.balanceLabel}>Số dư khả dụng</Text>
+          <TouchableOpacity
+            onPress={() => setShowBalance(!showBalance)}
+            style={styles.eyeButton}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel={showBalance ? 'Ẩn số dư' : 'Hiện số dư'}
+          >
+            {showBalance ? (
+              <Eye size={16} color="#A7F3D0" />
+            ) : (
+              <EyeOff size={16} color="#A7F3D0" />
+            )}
+          </TouchableOpacity>
+        </View>
         <View style={styles.balanceRow}>
           <Text style={styles.balanceAmount}>
             {showBalance ? formatMoney(balance) : '••••••••'}
@@ -182,9 +186,15 @@ const styles = StyleSheet.create({
     color: '#A7F3D0',
   },
   eyeButton: {
-    padding: 6,
-    borderRadius: 16,
+    padding: 4,
+    borderRadius: 14,
     backgroundColor: 'rgba(255, 255, 255, 0.15)',
+  },
+  balanceLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    marginBottom: 4,
   },
   balanceContainer: {
     marginTop: 14,
@@ -195,7 +205,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#D1FAE5',
     fontWeight: '500',
-    marginBottom: 4,
   },
   balanceRow: {
     flexDirection: 'row',

@@ -35,6 +35,11 @@ const profileSchema = new mongoose.Schema(
       default: null,
       trim: true,
     },
+    role: {
+      type: String,
+      enum: ['owner', 'admin', 'member', 'viewer'],
+      default: 'owner',
+    },
     is_banned: {
       type: Boolean,
       default: false,

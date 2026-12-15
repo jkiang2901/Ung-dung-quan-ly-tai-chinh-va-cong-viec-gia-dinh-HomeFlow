@@ -26,7 +26,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
 
   const tabs = [
     { id: 'home' as TabType, label: 'Trang chủ', icon: LayoutGrid },
-    { id: 'wallet' as TabType, label: 'Ví tiền', icon: Wallet },
+    { id: 'wallet' as TabType, label: 'Quỹ gia đình', icon: Wallet },
     { id: 'debts' as TabType, label: 'Công nợ', icon: BadgeDollarSign },
     { id: 'tasks' as TabType, label: 'Công việc', icon: CheckSquare },
     { id: 'statistics' as TabType, label: 'Thống kê', icon: BarChart3 },
@@ -59,6 +59,8 @@ export const BottomNav: React.FC<BottomNavProps> = ({
                 <Text
                   style={[styles.tabLabel, isActive && styles.tabLabelActive]}
                   numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.8}
                 >
                   {tab.label}
                 </Text>

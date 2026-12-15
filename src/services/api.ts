@@ -201,7 +201,15 @@ class ApiService {
 
   // --- 1. AUTH API ---
   auth = {
-    register: (payload: { email: string; password: string; display_name: string; avatar_url?: string; phone?: string; timezone?: string }) =>
+    register: (payload: {
+      email: string;
+      password: string;
+      display_name: string;
+      avatar_url?: string;
+      phone?: string;
+      role?: 'owner' | 'member' | 'viewer';
+      timezone?: string;
+    }) =>
       this.request<{ success: boolean; token: string; user: any }>('/auth/register', {
         method: 'POST',
         body: JSON.stringify(payload),

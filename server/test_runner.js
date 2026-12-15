@@ -96,10 +96,14 @@ const runTests = async () => {
         email: 'userb@homeflow.vn',
         password: 'password123',
         display_name: 'Trần Thị B',
+        role: 'member',
       }),
     });
     const regDataB = await regResB.json();
-    assert(regResB.status === 201 && regDataB.token, 'Đăng ký User B trả về 201 và JWT token');
+    assert(
+      regResB.status === 201 && regDataB.token && regDataB.user.role === 'member',
+      'Đăng ký User B lưu đúng vai trò thành viên và trả về JWT token'
+    );
     const tokenB = regDataB.token;
 
     // 1.3 Đăng nhập User A
