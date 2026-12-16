@@ -45,15 +45,16 @@ interface DebtsTabProps {
     note?: string;
     walletId?: string;
     affectWallet?: boolean;
-  }) => void;
+  }) => Promise<boolean | void> | boolean | void;
   onPayDebt: (data: {
     debtId: string;
     amount: number;
     note?: string;
     walletId?: string;
     affectWallet?: boolean;
-  }) => void;
-  onDeleteDebt: (id: string) => void;
+    clientRequestId?: string;
+  }) => Promise<boolean | void> | boolean | void;
+  onDeleteDebt: (id: string) => Promise<boolean | void> | boolean | void;
   onShowToast: (msg: string) => void;
 }
 

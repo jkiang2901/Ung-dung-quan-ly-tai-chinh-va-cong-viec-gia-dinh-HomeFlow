@@ -2,10 +2,48 @@ import express from 'express';
 import { Debt } from '../models/Debt.js';
 import { Account } from '../models/Account.js';
 import { Transaction } from '../models/Transaction.js';
+import { HouseholdMember } from '../models/HouseholdMember.js';
 import { requireAuth } from '../middleware/auth.js';
 import { v4 as uuidv4 } from 'uuid';
 
 const router = express.Router();
+
+const checkDebtWalletAccess = async (userId, walletId) => {
+  const account = await Account.findOne({ id: walletId });
+  if (!account) return { allowed: false, account: null, message: 'Ví tiền không tồn tại.' };
+  if (account.owner_user_id) {
+    if (account.owner_user_id !== userId) {
+      return { allowed: false, account, message: 'Bạn không có quyền sử dụng ví của người khác.' };
+    }
+    return { allowed: true, account };
+  }
+  if (account.household_id) {
+    const member = await HouseholdMember.findOne({
+      household_id: account.household_id,
+      user_id: userId,
+      status: 'active',
+    });
+    if (!member || member.role === 'viewer') {
+      return { allowed: false, account, message: 'Bạn không có quyền thao tác công nợ trên quỹ này.' };
+    }
+    return { allowed: true, account };
+  }
+  return { allowed: false, account, message: 'Ví tiền không hợp lệ.' };
+};
+
+const getDebtWalletBalance = async (account) => {
+  const rows = await Transaction.aggregate([
+    { $match: { account_id: account.id } },
+    { $group: { _id: '$type', total: { $sum: '$amount' } } },
+  ]);
+  let income = 0;
+  let expense = 0;
+  for (const r of rows) {
+    if (r._id === 'income') income = r.total;
+    if (r._id === 'expense') expense = r.total;
+  }
+  return (Number(account.initial_balance) || 0) + income - expense;
+};
 
 // @route   GET /api/debts
 // @desc    Lấy danh sách các khoản công nợ của user
@@ -96,6 +134,26 @@ router.post('/', requireAuth, async (req, res, next) => {
       if (!isNaN(d.getTime())) parsedDueDate = d;
     }
 
+    let walletAccess = null;
+    if (wallet_id) {
+      walletAccess = await checkDebtWalletAccess(req.user.id, wallet_id);
+      if (!walletAccess.allowed) {
+        return res.status(403).json({
+          success: false,
+          message: walletAccess.message,
+        });
+      }
+      if (affect_wallet && type === 'lend') {
+        const currentBal = await getDebtWalletBalance(walletAccess.account);
+        if (currentBal < parsedAmount) {
+          return res.status(400).json({
+            success: false,
+            message: `Số dư ví "${walletAccess.account.name}" không đủ để cho vay (${currentBal.toLocaleString('vi-VN')} đ).`,
+          });
+        }
+      }
+    }
+
     const newDebt = await Debt.create({
       user_id: req.user.id,
       type,
@@ -112,12 +170,12 @@ router.post('/', requireAuth, async (req, res, next) => {
 
     // Nếu người dùng chọn ảnh hưởng ví (affect_wallet = true):
     // Cho vay -> trừ tiền ví (expense), Đi vay -> cộng tiền ví (income)
-    if (affect_wallet && wallet_id) {
-      const account = await Account.findOne({ id: wallet_id });
-      if (account) {
+    if (affect_wallet && wallet_id && walletAccess?.account) {
+      try {
         await Transaction.create({
           account_id: wallet_id,
           user_id: req.user.id,
+          household_id: walletAccess.account.household_id || null,
           amount: parsedAmount,
           type: type === 'lend' ? 'expense' : 'income',
           note: type === 'lend'
@@ -125,6 +183,9 @@ router.post('/', requireAuth, async (req, res, next) => {
             : `Vay tiền từ ${person_name.trim()}: ${note || ''}`.trim(),
           transaction_date: parsedStartDate,
         });
+      } catch (txErr) {
+        await Debt.deleteOne({ id: newDebt.id });
+        throw txErr;
       }
     }
 
@@ -145,7 +206,7 @@ router.post('/', requireAuth, async (req, res, next) => {
 // @desc    Ghi nhận thanh toán trả nợ / thu nợ
 router.post('/:id/pay', requireAuth, async (req, res, next) => {
   try {
-    const { amount, note, wallet_id, affect_wallet } = req.body;
+    const { amount, note, wallet_id, affect_wallet, client_request_id } = req.body;
     const debt = await Debt.findOne({ id: req.params.id, user_id: req.user.id });
 
     if (!debt) {
@@ -153,6 +214,26 @@ router.post('/:id/pay', requireAuth, async (req, res, next) => {
         success: false,
         message: 'Không tìm thấy khoản công nợ.',
       });
+    }
+
+    const normalizedReqId =
+      typeof client_request_id === 'string' && client_request_id.trim()
+        ? client_request_id.trim()
+        : null;
+
+    if (normalizedReqId) {
+      const alreadyPaid = (debt.payments || []).some((p) => p.client_request_id === normalizedReqId);
+      if (alreadyPaid) {
+        return res.status(200).json({
+          success: true,
+          deduplicated: true,
+          message: 'Thanh toán công nợ đã được ghi nhận trước đó.',
+          data: {
+            ...debt.toJSON(),
+            remaining_amount: Math.max(0, debt.amount - debt.paid_amount),
+          },
+        });
+      }
     }
 
     const payAmount = Number(amount);
@@ -164,6 +245,12 @@ router.post('/:id/pay', requireAuth, async (req, res, next) => {
     }
 
     const remaining = debt.amount - debt.paid_amount;
+    if (remaining <= 0) {
+      return res.status(409).json({
+        success: false,
+        message: 'Khoản công nợ này đã được thanh toán hoàn tất trước đó.',
+      });
+    }
     if (payAmount > remaining) {
       return res.status(400).json({
         success: false,
@@ -171,34 +258,73 @@ router.post('/:id/pay', requireAuth, async (req, res, next) => {
       });
     }
 
+    let walletAccess = null;
+    if (affect_wallet && wallet_id) {
+      walletAccess = await checkDebtWalletAccess(req.user.id, wallet_id);
+      if (!walletAccess.allowed) {
+        return res.status(403).json({
+          success: false,
+          message: walletAccess.message,
+        });
+      }
+      if (debt.type === 'borrow') {
+        const bal = await getDebtWalletBalance(walletAccess.account);
+        if (bal < payAmount) {
+          return res.status(400).json({
+            success: false,
+            message: `Số dư ví "${walletAccess.account.name}" không đủ để trả nợ (${bal.toLocaleString('vi-VN')} đ).`,
+          });
+        }
+      }
+    }
+
+    const paymentId = uuidv4();
     const paymentRecord = {
-      id: uuidv4(),
+      id: paymentId,
       amount: payAmount,
       date: new Date(),
       note: note ? note.trim() : '',
       wallet_id: wallet_id || null,
+      client_request_id: normalizedReqId,
     };
 
-    debt.payments.push(paymentRecord);
-    debt.paid_amount += payAmount;
-
-    if (debt.paid_amount >= debt.amount) {
-      debt.status = 'completed';
-    } else {
-      debt.status = 'partial';
+    // Cập nhật nguyên tử có điều kiện để chống race condition / vượt số nợ còn lại / trùng client_request_id
+    const atomicFilter = {
+      id: req.params.id,
+      user_id: req.user.id,
+      $expr: { $lte: [{ $add: ['$paid_amount', payAmount] }, '$amount'] },
+    };
+    if (normalizedReqId) {
+      atomicFilter['payments.client_request_id'] = { $ne: normalizedReqId };
     }
 
-    await debt.save();
+    const nextPaidAmount = debt.paid_amount + payAmount;
+    const nextStatus = nextPaidAmount >= debt.amount ? 'completed' : 'partial';
 
-    // Nếu chọn ảnh hưởng số dư ví:
-    // Thu nợ (lend) -> tiền cộng vào ví (income)
-    // Trả nợ (borrow) -> tiền trừ khỏi ví (expense)
-    if (affect_wallet && wallet_id) {
-      const account = await Account.findOne({ id: wallet_id });
-      if (account) {
+    const updatedDebt = await Debt.findOneAndUpdate(
+      atomicFilter,
+      {
+        $push: { payments: paymentRecord },
+        $inc: { paid_amount: payAmount },
+        $set: { status: nextStatus },
+      },
+      { new: true }
+    );
+
+    if (!updatedDebt) {
+      return res.status(409).json({
+        success: false,
+        message: 'Thanh toán không thành công do số dư nợ đã thay đổi hoặc đã được xử lý trước đó.',
+      });
+    }
+
+    // Nếu chọn ảnh hưởng số dư ví: tạo giao dịch; hoàn tác payment nếu ghi giao dịch thất bại
+    if (affect_wallet && wallet_id && walletAccess?.account) {
+      try {
         await Transaction.create({
           account_id: wallet_id,
           user_id: req.user.id,
+          household_id: walletAccess.account.household_id || null,
           amount: payAmount,
           type: debt.type === 'lend' ? 'income' : 'expense',
           note: debt.type === 'lend'
@@ -206,15 +332,25 @@ router.post('/:id/pay', requireAuth, async (req, res, next) => {
             : `Trả nợ cho ${debt.person_name}: ${note || ''}`.trim(),
           transaction_date: new Date(),
         });
+      } catch (txErr) {
+        await Debt.updateOne(
+          { id: updatedDebt.id },
+          {
+            $pull: { payments: { id: paymentId } },
+            $inc: { paid_amount: -payAmount },
+            $set: { status: debt.status },
+          }
+        );
+        throw txErr;
       }
     }
 
     res.json({
       success: true,
-      message: debt.status === 'completed' ? 'Khoản nợ đã được thanh toán toàn bộ!' : 'Ghi nhận thanh toán thành công.',
+      message: updatedDebt.status === 'completed' ? 'Khoản nợ đã được thanh toán toàn bộ!' : 'Ghi nhận thanh toán thành công.',
       data: {
-        ...debt.toJSON(),
-        remaining_amount: Math.max(0, debt.amount - debt.paid_amount),
+        ...updatedDebt.toJSON(),
+        remaining_amount: Math.max(0, updatedDebt.amount - updatedDebt.paid_amount),
       },
     });
   } catch (error) {

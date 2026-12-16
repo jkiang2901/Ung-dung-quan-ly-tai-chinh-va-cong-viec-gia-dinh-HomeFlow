@@ -21,10 +21,10 @@ interface WalletModalProps {
   userRole: RoleType;
   members: { name: string }[];
   onClose: () => void;
-  onAddWallet: (data: { name: string; type: WalletType; initialBalance: number; ownerName: string }) => void;
-  onEditWallet: (id: string, data: { name: string; type: WalletType; ownerName: string }) => void;
-  onDisableWallet: (id: string) => void;
-  onDeleteWallet: (id: string) => void;
+  onAddWallet: (data: { name: string; type: WalletType; initialBalance: number; ownerName: string }) => Promise<boolean | void> | boolean | void;
+  onEditWallet: (id: string, data: { name: string; type: WalletType; ownerName: string }) => Promise<boolean | void> | boolean | void;
+  onDisableWallet: (id: string) => Promise<boolean | void> | boolean | void;
+  onDeleteWallet: (id: string) => Promise<boolean | void> | boolean | void;
   hasTransactions?: boolean;
 }
 
@@ -96,32 +96,39 @@ export const WalletModal: React.FC<WalletModalProps> = ({
         return;
       }
 
-      onAddWallet({
-        name: trimmedName,
-        type,
-        initialBalance: parsedBalance,
-        ownerName: ownerName || 'Gia đình',
+      void Promise.resolve(
+        onAddWallet({
+          name: trimmedName,
+          type,
+          initialBalance: parsedBalance,
+          ownerName: ownerName || 'Gia đình',
+        })
+      ).then((ok) => {
+        if (ok !== false) onClose();
+        else setError('Không thể thêm ví lên máy chủ. Vui lòng thử lại.');
       });
-      onClose();
     } else if (mode === 'edit' && wallet) {
-      onEditWallet(wallet.id, {
-        name: trimmedName,
-        type,
-        ownerName,
+      void Promise.resolve(
+        onEditWallet(wallet.id, {
+          name: trimmedName,
+          type,
+          ownerName,
+        })
+      ).then((ok) => {
+        if (ok !== false) onClose();
+        else setError('Không thể cập nhật ví trên máy chủ. Vui lòng thử lại.');
       });
-      onClose();
     }
   };
 
   const handleDeleteOrDisable = () => {
     if (!wallet) return;
 
-    if (hasTransactions) {
-      onDisableWallet(wallet.id);
-    } else {
-      onDeleteWallet(wallet.id);
-    }
-    onClose();
+    const action = hasTransactions ? onDisableWallet(wallet.id) : onDeleteWallet(wallet.id);
+    void Promise.resolve(action).then((ok) => {
+      if (ok !== false) onClose();
+      else setError('Không thể xóa/vô hiệu hóa ví trên máy chủ.');
+    });
   };
 
   return (

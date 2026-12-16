@@ -19,7 +19,7 @@ interface BudgetLimitModalProps {
   transactions: Transaction[];
   userRole: RoleType;
   onClose: () => void;
-  onUpdateLimit: (category: string, newLimit: number) => void;
+  onUpdateLimit: (category: string, newLimit: number) => Promise<boolean | void> | boolean | void;
 }
 
 export const BudgetLimitModal: React.FC<BudgetLimitModalProps> = ({
@@ -33,6 +33,7 @@ export const BudgetLimitModal: React.FC<BudgetLimitModalProps> = ({
   const [editingCat, setEditingCat] = useState<string | null>(null);
   const [inputLimit, setInputLimit] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState<boolean>(false);
 
   if (!visible) return null;
 
@@ -71,7 +72,8 @@ export const BudgetLimitModal: React.FC<BudgetLimitModalProps> = ({
     setInputLimit(b.limit.toLocaleString('vi-VN'));
   };
 
-  const handleSaveEdit = (category: string) => {
+  const handleSaveEdit = async (category: string) => {
+    if (isSaving) return;
     setError(null);
 
     const numericLimit = parseFloat(inputLimit.replace(/\D/g, '')) || 0;
@@ -80,8 +82,19 @@ export const BudgetLimitModal: React.FC<BudgetLimitModalProps> = ({
       return;
     }
 
-    onUpdateLimit(category, numericLimit);
-    setEditingCat(null);
+    setIsSaving(true);
+    try {
+      const ok = await onUpdateLimit(category, numericLimit);
+      if (ok !== false) {
+        setEditingCat(null);
+      } else {
+        setError('Không thể lưu hạn mức lên máy chủ. Vui lòng thử lại.');
+      }
+    } catch {
+      setError('Không thể lưu hạn mức lên máy chủ. Vui lòng thử lại.');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (

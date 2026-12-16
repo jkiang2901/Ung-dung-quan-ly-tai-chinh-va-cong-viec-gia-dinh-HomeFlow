@@ -25,7 +25,7 @@ router.get('/', requireAuth, async (req, res, next) => {
       filter.type = type;
     }
 
-    const categories = await Category.find(filter).sort({ is_default: -1, name: 1 });
+    const categories = await Category.find(filter).sort({ is_default: 1, name: 1 });
 
     res.json({
       success: true,
@@ -63,6 +63,52 @@ router.post('/', requireAuth, async (req, res, next) => {
       success: true,
       message: 'Tạo danh mục thành công.',
       data: newCategory,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// @route   PUT /api/categories/budget
+// @desc    Cập nhật hạn mức chi tiêu tháng cho danh mục của người dùng
+router.put('/budget', requireAuth, async (req, res, next) => {
+  try {
+    const { category, limit } = req.body;
+    if (!category || typeof category !== 'string' || !category.trim()) {
+      return res.status(400).json({ success: false, message: 'Tên danh mục không được để trống.' });
+    }
+    const parsedLimit = Number(limit);
+    if (isNaN(parsedLimit) || parsedLimit <= 0) {
+      return res.status(400).json({ success: false, message: 'Hạn mức chi tiêu phải lớn hơn 0.' });
+    }
+
+    const catName = category.trim();
+    const escaped = catName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    let userCategory = await Category.findOne({
+      owner_user_id: req.user.id,
+      name: new RegExp(`^${escaped}$`, 'i'),
+    });
+
+    if (userCategory) {
+      userCategory.monthly_budget = parsedLimit;
+      await userCategory.save();
+    } else {
+      userCategory = await Category.create({
+        name: catName,
+        type: 'expense',
+        icon: 'tag',
+        color: '#f59e0b',
+        owner_user_id: req.user.id,
+        household_id: null,
+        is_default: false,
+        monthly_budget: parsedLimit,
+      });
+    }
+
+    res.json({
+      success: true,
+      message: 'Đã lưu hạn mức chi tiêu.',
+      data: userCategory,
     });
   } catch (error) {
     next(error);

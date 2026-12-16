@@ -7,11 +7,13 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 export const SQLITE_DB_DIR = path.resolve(__dirname, '../../data');
-export const SQLITE_DB_PATH = path.resolve(SQLITE_DB_DIR, 'homeflow.sqlite');
+export const SQLITE_DB_PATH = process.env.SQLITE_DB_PATH
+  ? path.resolve(process.env.SQLITE_DB_PATH)
+  : path.resolve(SQLITE_DB_DIR, 'homeflow.sqlite');
 
-// Đảm bảo thư mục server/data/ tồn tại
-if (!fs.existsSync(SQLITE_DB_DIR)) {
-  fs.mkdirSync(SQLITE_DB_DIR, { recursive: true });
+const targetDir = path.dirname(SQLITE_DB_PATH);
+if (!fs.existsSync(targetDir)) {
+  fs.mkdirSync(targetDir, { recursive: true });
 }
 
 let sqliteDbInstance = null;
@@ -257,5 +259,21 @@ export const initSqliteSchema = (db) => {
       PRAGMA foreign_keys = ON;
     `);
   }
+
+  // Migration: bổ sung client_request_id cho transactions & transaction_transfers (chống trùng khi timeout/retry)
+  const txCols = db.prepare(`PRAGMA table_info(transactions)`).all();
+  if (!txCols.some((c) => c.name === 'client_request_id')) {
+    db.exec(`ALTER TABLE transactions ADD COLUMN client_request_id TEXT;`);
+  }
+  const transferCols = db.prepare(`PRAGMA table_info(transaction_transfers)`).all();
+  if (!transferCols.some((c) => c.name === 'client_request_id')) {
+    db.exec(`ALTER TABLE transaction_transfers ADD COLUMN client_request_id TEXT;`);
+  }
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_tx_client_req
+      ON transactions(user_id, client_request_id) WHERE client_request_id IS NOT NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_transfer_client_req
+      ON transaction_transfers(user_id, client_request_id) WHERE client_request_id IS NOT NULL;
+  `);
 };
 
