@@ -1,4 +1,4 @@
-﻿import express from 'express';
+import express from 'express';
 import { requireAuth, requireAdmin } from '../middleware/auth.js';
 import { Profile } from '../models/Profile.js';
 import { Household } from '../models/Household.js';
@@ -263,6 +263,7 @@ router.get('/requests', async (req, res, next) => {
         id: r.id,
         userId: r.user_id,
         userEmail: r.user_email,
+        contactEmail: r.contact_email || r.user_email,
         userName: r.user_name,
         type: r.type,
         title: r.title,

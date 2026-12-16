@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import type { HouseholdTask, FamilyMember } from '../../types';
+import { DEFAULT_CUTE_AVATAR } from '../../utils/avatars';
 import { CheckCircle2, Circle, Clock, Plus, X } from 'lucide-react-native';
 import { useTheme } from '../../context/ThemeContext';
 
@@ -116,7 +117,24 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   };
 
   useEffect(() => {
-    setLocalTodayTasks(tasks || []);
+    const isFutureTask = (task: HouseholdTask): boolean => {
+      const now = new Date();
+      const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+      if (task.dueDate) {
+        const d = new Date(task.dueDate);
+        if (!isNaN(d.getTime())) return d > todayEnd;
+      }
+      const match = task.time?.match(/(\d{2})\/(\d{2})\/(\d{4})/);
+      if (match) {
+        const d = new Date(Number(match[3]), Number(match[2]) - 1, Number(match[1]), 12, 0, 0);
+        if (!isNaN(d.getTime())) return d > todayEnd;
+      }
+      return false;
+    };
+
+    const all = tasks || [];
+    setLocalTodayTasks(all.filter((t) => !isFutureTask(t)));
+    setLocalUpcomingTasks(all.filter((t) => isFutureTask(t)));
   }, [tasks]);
 
   const toggleTodayTask = (id: string) => {
@@ -130,22 +148,40 @@ export const TasksTab: React.FC<TasksTabProps> = ({
     setLocalUpcomingTasks((prev) =>
       prev.map((t) => (t.id === id ? { ...t, completed: !t.completed } : t))
     );
+    onToggleTask(id);
   };
 
   const handleCreateTask = () => {
     const member = members.find((item) => item.name === selectedMember) || members[0];
+    const combinedDue = new Date(
+      selectedDate.getFullYear(),
+      selectedDate.getMonth(),
+      selectedDate.getDate(),
+      selectedTime.getHours(),
+      selectedTime.getMinutes(),
+      0,
+      0
+    );
     const createdTask: HouseholdTask = {
       id: `task-${Date.now()}`,
       title: newTaskTitle.trim() || 'Công việc mới',
       time: newTaskTime || formatTaskTimeText(selectedDate, selectedTime),
+      dueDate: combinedDue.toISOString(),
       assignedTo: member?.name || selectedMember || 'Tôi',
-      avatarUrl: member?.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=150',
+      assignedToUserId: member?.id,
+      avatarUrl: member?.avatar || DEFAULT_CUTE_AVATAR,
       tag: 'Gia đình',
       priority: taskPriority,
       completed: false,
     };
 
-    setLocalTodayTasks((prev) => [createdTask, ...prev]);
+    const now = new Date();
+    const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+    if (combinedDue > todayEnd) {
+      setLocalUpcomingTasks((prev) => [createdTask, ...prev]);
+    } else {
+      setLocalTodayTasks((prev) => [createdTask, ...prev]);
+    }
     onAddTask?.(createdTask);
     setNewTaskTitle('');
     setNewTaskTime('');
@@ -253,6 +289,9 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                       {t.title}
                     </Text>
                     <View style={styles.metaRow}>
+                      {Boolean(t.time) && (
+                        <Text style={styles.assigneeName}>{t.time} •</Text>
+                      )}
                       <Image source={{ uri: t.avatarUrl }} style={styles.avatar} />
                       <Text style={styles.assigneeName}>{t.assignedTo}</Text>
                     </View>

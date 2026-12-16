@@ -50,8 +50,10 @@ export interface HouseholdTask {
   id: string;
   title: string;
   time?: string;
+  dueDate?: string;
   amount?: number;
   assignedTo: string;
+  assignedToUserId?: string;
   avatarUrl?: string;
   tag: string;
   priority?: boolean;

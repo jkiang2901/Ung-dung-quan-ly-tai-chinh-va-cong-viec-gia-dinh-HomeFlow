@@ -11,6 +11,7 @@ import {
   Image,
   ActivityIndicator,
   Switch,
+  Platform,
 } from 'react-native';
 import {
   X,
@@ -34,6 +35,7 @@ import type { AuthUser, Wallet, UserPreferences, ThemeColor } from '../../types'
 import { DEFAULT_USER_PREFERENCES } from '../../types';
 import { api } from '../../services/api';
 import { useTheme, THEMES } from '../../context/ThemeContext';
+import { CUTE_PRESET_AVATARS } from '../../utils/avatars';
 
 interface EditProfileModalProps {
   visible: boolean;
@@ -45,14 +47,7 @@ interface EditProfileModalProps {
   onPreferencesUpdated?: (prefs: UserPreferences) => void;
 }
 
-const PRESET_AVATARS = [
-  'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=250',
-  'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&q=80&w=250',
-  'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&q=80&w=250',
-  'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&q=80&w=250',
-  'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&q=80&w=250',
-  'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&q=80&w=250',
-];
+const PRESET_AVATARS = CUTE_PRESET_AVATARS;
 
 const THEME_OPTIONS: { id: ThemeColor; name: string; color: string; desc: string }[] = [
   { id: 'green', name: 'Xanh Emerald', color: '#056839', desc: 'Thịnh vượng & Gắn kết' },
@@ -100,6 +95,65 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
   const [reqMessage, setReqMessage] = useState('');
   const [myRequests, setMyRequests] = useState<any[]>([]);
   const [reqLoading, setReqLoading] = useState(false);
+
+  const handlePickAvatarFromGallery = async () => {
+    setErrorMsg(null);
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/*';
+      input.onchange = (e: any) => {
+        const file = e?.target?.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new window.Image();
+          img.onload = () => {
+            const size = 240;
+            const canvas = document.createElement('canvas');
+            canvas.width = size;
+            canvas.height = size;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return;
+            const minSide = Math.min(img.width, img.height);
+            const sx = (img.width - minSide) / 2;
+            const sy = (img.height - minSide) / 2;
+            ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+            setAvatarUrl(dataUrl);
+          };
+          img.src = String(reader.result);
+        };
+        reader.readAsDataURL(file);
+      };
+      input.click();
+      return;
+    }
+
+    try {
+      const ImagePicker = require('expo-image-picker');
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        setErrorMsg('Vui lòng cấp quyền truy cập thư viện ảnh để đổi avatar.');
+        return;
+      }
+      const picked = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.5,
+        base64: true,
+      });
+      if (!picked.canceled && picked.assets?.[0]) {
+        const asset = picked.assets[0];
+        setAvatarUrl(
+          asset.base64 ? `data:image/jpeg;base64,${asset.base64}` : asset.uri
+        );
+      }
+    } catch {
+      setErrorMsg('Thiết bị chưa cài đặt thư viện chọn ảnh, vui lòng chọn avatar hoạt hình bên dưới.');
+    }
+  };
 
   const loadMyRequests = async () => {
     try {
@@ -333,7 +387,17 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
                 source={{ uri: avatarUrl || PRESET_AVATARS[0] }}
                 style={[styles.avatarPreview, { borderColor: previewColors.primary }]}
               />
-                      <Text style={styles.sectionLabel}>Chọn ảnh đại diện</Text>
+                      <TouchableOpacity
+                        onPress={handlePickAvatarFromGallery}
+                        activeOpacity={0.8}
+                        style={[styles.uploadAvatarBtn, { borderColor: previewColors.primary }]}
+                      >
+                        <ImageIcon size={15} color={previewColors.primary} />
+                        <Text style={[styles.uploadAvatarText, { color: previewColors.primary }]}>
+                          Tải ảnh từ thư viện
+                        </Text>
+                      </TouchableOpacity>
+                      <Text style={styles.sectionLabel}>Hoặc chọn avatar hoạt hình</Text>
                       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.presetList}>
                         {PRESET_AVATARS.map((uri, idx) => (
                         <TouchableOpacity
@@ -1149,5 +1213,20 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#056839',
     marginTop: 2,
+  },
+  uploadAvatarBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    backgroundColor: '#F8FAFC',
+    marginBottom: 8,
+  },
+  uploadAvatarText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

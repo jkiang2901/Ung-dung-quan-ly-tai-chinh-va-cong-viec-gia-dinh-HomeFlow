@@ -26,9 +26,19 @@ router.post('/register', async (req, res, next) => {
   try {
     const { email, password, display_name, avatar_url, timezone, phone, role } = req.body;
     const allowedRoles = ['owner', 'admin', 'member', 'viewer'];
-    const normalizedRole = typeof role === 'string' && allowedRoles.includes(role.toLowerCase())
-      ? role.toLowerCase()
-      : 'owner';
+    const normalizedRole =
+      role === undefined
+        ? 'owner'
+        : typeof role === 'string' && allowedRoles.includes(role.toLowerCase())
+          ? role.toLowerCase()
+          : null;
+
+    if (!normalizedRole) {
+      return res.status(400).json({
+        success: false,
+        message: 'Vai trò không hợp lệ.',
+      });
+    }
 
     if (!email || !password || !display_name) {
       return res.status(400).json({
@@ -270,6 +280,53 @@ router.put('/profile', requireAuth, async (req, res, next) => {
       success: true,
       message: 'Cập nhật thông tin thành công.',
       user: updatedProfile,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// @route   PUT /api/auth/password
+// @desc    Đổi mật khẩu tài khoản hiện tại
+router.put('/password', requireAuth, async (req, res, next) => {
+  try {
+    const { currentPassword, newPassword } = req.body;
+    if (!currentPassword || !newPassword) {
+      return res.status(400).json({
+        success: false,
+        message: 'Vui lòng nhập đầy đủ mật khẩu hiện tại và mật khẩu mới.',
+      });
+    }
+    if (String(newPassword).length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: 'Mật khẩu mới phải có ít nhất 6 ký tự.',
+      });
+    }
+
+    const user = await Profile.findOne({ id: req.user.id }).select('+password_hash');
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'Không tìm thấy tài khoản người dùng.',
+      });
+    }
+
+    const isMatch = await bcrypt.compare(currentPassword, user.password_hash);
+    if (!isMatch) {
+      return res.status(400).json({
+        success: false,
+        message: 'Mật khẩu hiện tại không chính xác.',
+      });
+    }
+
+    const salt = await bcrypt.genSalt(10);
+    user.password_hash = await bcrypt.hash(newPassword, salt);
+    await user.save();
+
+    res.json({
+      success: true,
+      message: 'Đổi mật khẩu thành công!',
     });
   } catch (error) {
     next(error);

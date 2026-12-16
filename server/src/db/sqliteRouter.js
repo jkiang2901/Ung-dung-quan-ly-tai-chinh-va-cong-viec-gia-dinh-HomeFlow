@@ -570,6 +570,7 @@ sqliteFallbackRouter.post('/households/:id/invitations', requireSqliteAuth, (req
 
   const assignedRole = ['admin', 'viewer'].includes(role) ? role : 'member';
   const token = uuidv4().replace(/-/g, '');
+  const shortCode = `HF${token.slice(0, 6).toUpperCase()}`;
   const id = uuidv4();
   const now = new Date().toISOString();
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -577,18 +578,20 @@ sqliteFallbackRouter.post('/households/:id/invitations', requireSqliteAuth, (req
   db.prepare(`
     INSERT INTO household_invitations (id, household_id, invited_by_user_id, email, role, invite_code, status, expires_at, created_at)
     VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)
-  `).run(id, householdId, req.user.id, targetEmail, assignedRole, token, expiresAt, now);
+  `).run(id, householdId, req.user.id, targetEmail, assignedRole, shortCode, expiresAt, now);
 
   return res.status(201).json({
     success: true,
-    message: targetEmail ? 'Đã gửi lời mời thành công.' : 'Đã tạo đường link mời thành công.',
-    invite_token: token,
+    message: targetEmail ? 'Đã gửi lời mời thành công.' : 'Đã tạo đường link & mã mời thành công.',
+    invite_token: shortCode,
+    invite_code: shortCode,
     data: {
       id,
       household_id: householdId,
       invited_email: targetEmail,
       invited_by: req.user.id,
       role: assignedRole,
+      invite_code: shortCode,
       status: 'pending',
       expires_at: expiresAt,
       created_at: now,
@@ -685,14 +688,25 @@ sqliteFallbackRouter.get('/households/invitations/:token/info', (req, res) => {
 
 sqliteFallbackRouter.post('/households/invitations/accept', requireSqliteAuth, (req, res) => {
   const db = getSqliteDb();
-  const { token, invitation_id } = req.body;
-  if (!token && !invitation_id) {
-    return res.status(400).json({ success: false, message: 'Vui lòng cung cấp token lời mời.' });
+  const { token, code, invitation_id } = req.body;
+  let rawInput = String(token || code || '').trim();
+
+  if (!invitation_id && !rawInput) {
+    return res.status(400).json({ success: false, message: 'Vui lòng nhập mã mời hoặc link mời gia đình.' });
   }
 
-  const inv = invitation_id
-    ? db.prepare(`SELECT * FROM household_invitations WHERE id = ?`).get(invitation_id)
-    : db.prepare(`SELECT * FROM household_invitations WHERE invite_code = ?`).get(token);
+  let inv = null;
+  if (invitation_id) {
+    inv = db.prepare(`SELECT * FROM household_invitations WHERE id = ?`).get(invitation_id);
+  } else {
+    const inviteMatch = rawInput.match(/[?&](?:invite|token)=([^&#]+)/i);
+    if (inviteMatch && inviteMatch[1]) {
+      rawInput = decodeURIComponent(inviteMatch[1]).trim();
+    }
+    inv = db.prepare(`
+      SELECT * FROM household_invitations WHERE invite_code = ? OR invite_code = ?
+    `).get(rawInput, rawInput.toUpperCase());
+  }
 
   const failure = sqliteInvitationFailure(inv, db);
   if (failure) {

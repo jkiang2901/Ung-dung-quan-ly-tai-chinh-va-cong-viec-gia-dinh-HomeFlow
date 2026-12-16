@@ -247,6 +247,7 @@ router.post('/:id/invitations', requireAuth, async (req, res, next) => {
 
     const token = crypto.randomBytes(32).toString('hex');
     const token_hash = crypto.createHash('sha256').update(token).digest('hex');
+    const invite_code = `HF${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + 7); // 7 ngày
@@ -300,13 +301,15 @@ router.post('/:id/invitations', requireAuth, async (req, res, next) => {
       invited_by: req.user.id,
       role: assignedRole,
       token_hash,
+      invite_code,
       expires_at: expiresAt,
     });
 
     res.status(201).json({
       success: true,
-      message: targetEmail ? 'Đã gửi lời mời thành công.' : 'Đã tạo đường link mời thành công.',
+      message: targetEmail ? 'Đã gửi lời mời thành công.' : 'Đã tạo đường link & mã mời thành công.',
       invite_token: token,
+      invite_code,
       data: invitation,
     });
   } catch (error) {
@@ -505,13 +508,16 @@ router.delete('/:id/members/:userId', requireAuth, async (req, res, next) => {
 // @desc    Lấy thông tin lời mời để người nhận xem trước khi xác nhận đồng ý tham gia
 router.get('/invitations/:token/info', async (req, res, next) => {
   try {
-    const { token } = req.params;
-    if (!token) {
-      return res.status(400).json({ success: false, message: 'Vui lòng cung cấp token lời mời.' });
+    const rawParam = String(req.params.token || '').trim();
+    if (!rawParam) {
+      return res.status(400).json({ success: false, message: 'Vui lòng cung cấp mã hoặc token lời mời.' });
     }
 
-    const token_hash = crypto.createHash('sha256').update(token).digest('hex');
-    const invitation = await HouseholdInvitation.findOne({ token_hash });
+    const token_hash = crypto.createHash('sha256').update(rawParam).digest('hex');
+    const invitation = await HouseholdInvitation.findOne({
+      $or: [{ token_hash }, { invite_code: rawParam.toUpperCase() }],
+    });
+
     const failure = await invitationFailure(invitation);
     if (failure) {
       return res.status(failure.status).json({ success: false, message: failure.message });
@@ -535,17 +541,27 @@ router.get('/invitations/:token/info', async (req, res, next) => {
 // @desc    Chấp nhận lời mời vào gia đình qua token
 router.post('/invitations/accept', requireAuth, async (req, res, next) => {
   try {
-    const { token, invitation_id } = req.body;
+    const { token, code, invitation_id } = req.body;
+    let rawInput = String(token || code || '').trim();
 
-    if (!token && !invitation_id) {
-      return res.status(400).json({ success: false, message: 'Vui lòng cung cấp token lời mời.' });
+    if (!invitation_id && !rawInput) {
+      return res.status(400).json({ success: false, message: 'Vui lòng nhập mã mời hoặc link mời gia đình.' });
     }
 
-    const invitation = invitation_id
-      ? await HouseholdInvitation.findOne({ id: invitation_id })
-      : await HouseholdInvitation.findOne({
-          token_hash: crypto.createHash('sha256').update(token).digest('hex'),
-        });
+    let invitation = null;
+    if (invitation_id) {
+      invitation = await HouseholdInvitation.findOne({ id: invitation_id });
+    } else {
+      // Hỗ trợ nếu người dùng dán nguyên URL mời (?invite=...)
+      const inviteMatch = rawInput.match(/[?&](?:invite|token)=([^&#]+)/i);
+      if (inviteMatch && inviteMatch[1]) {
+        rawInput = decodeURIComponent(inviteMatch[1]).trim();
+      }
+      const token_hash = crypto.createHash('sha256').update(rawInput).digest('hex');
+      invitation = await HouseholdInvitation.findOne({
+        $or: [{ token_hash }, { invite_code: rawInput.toUpperCase() }],
+      });
+    }
 
     const failure = await invitationFailure(invitation);
     if (failure) {

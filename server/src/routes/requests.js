@@ -25,7 +25,7 @@ router.get('/my', requireAuth, async (req, res, next) => {
 // @desc    Người dùng gửi yêu cầu hỗ trợ hoặc yêu cầu xóa tài khoản
 router.post('/', requireAuth, async (req, res, next) => {
   try {
-    const { type = 'support', title, message } = req.body;
+    const { type = 'support', title, message, contact_email } = req.body;
     const allowedTypes = ['delete_account', 'support', 'feature', 'other'];
     const normalizedType = allowedTypes.includes(type) ? type : 'support';
 
@@ -33,6 +33,14 @@ router.post('/', requireAuth, async (req, res, next) => {
       return res.status(400).json({
         success: false,
         message: 'Vui lòng nhập đầy đủ tiêu đề và nội dung yêu cầu.',
+      });
+    }
+
+    const contactEmail = String(contact_email || req.user.email || '').trim();
+    if (!contactEmail) {
+      return res.status(400).json({
+        success: false,
+        message: 'Vui lòng nhập email để quản trị viên phản hồi cho bạn.',
       });
     }
 
@@ -53,6 +61,7 @@ router.post('/', requireAuth, async (req, res, next) => {
     const created = await SupportRequest.create({
       user_id: req.user.id,
       user_email: req.user.email,
+      contact_email: contactEmail,
       user_name: req.user.display_name || req.user.email,
       type: normalizedType,
       title: title.trim(),

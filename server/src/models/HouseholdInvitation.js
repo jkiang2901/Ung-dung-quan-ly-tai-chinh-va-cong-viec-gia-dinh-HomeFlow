@@ -36,6 +36,11 @@ const householdInvitationSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+    invite_code: {
+      type: String,
+      default: null,
+      index: true,
+    },
     expires_at: {
       type: Date,
       required: true,

@@ -46,7 +46,7 @@ export const Header: React.FC<HeaderProps> = ({
         </View>
       </TouchableOpacity>
 
-      {/* Right Actions: Notifications, Current User & Logout */}
+      {/* Right Actions: Current User & Logout */}
       <View style={styles.rightActions}>
         {/* Notification Bell */}
         <TouchableOpacity
@@ -58,7 +58,7 @@ export const Header: React.FC<HeaderProps> = ({
           {unreadCount > 0 && <View style={styles.unreadDot} />}
         </TouchableOpacity>
 
-        {/* Current user avatar — bấm vào để cập nhật thông tin cá nhân trên MongoDB Atlas */}
+        {/* Current user avatar — bấm vào để mở màn hình Cài đặt */}
         {currentUser ? (
           <View style={styles.userProfilePill}>
             <TouchableOpacity

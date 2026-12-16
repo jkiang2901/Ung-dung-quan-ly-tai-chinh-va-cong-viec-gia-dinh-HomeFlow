@@ -20,6 +20,11 @@ const supportRequestSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    contact_email: {
+      type: String,
+      default: '',
+      trim: true,
+    },
     user_name: {
       type: String,
       required: true,
