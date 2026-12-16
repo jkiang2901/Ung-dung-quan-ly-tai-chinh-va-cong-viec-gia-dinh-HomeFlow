@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -154,6 +155,12 @@ async function runSuite(mode, baseUrl, expireInviteFn) {
     assert.equal(replayRes.status, 200);
     assert.equal(replayRes.data.deduplicated, true);
 
+    const conflict = await apiReq(baseUrl, '/transactions/transfer', {
+      method: 'POST', token: tokenA,
+      body: { from_account_id: walletAId, to_account_id: walletBId, amount: 1, client_request_id: txReqId },
+    });
+    assert.equal(conflict.status, 409, 'A different transfer cannot reuse the same request ID');
+
     const listAcc = await apiReq(baseUrl, '/accounts', { token: tokenA });
     const wA = listAcc.data.data.find((a) => a.id === walletAId);
     const wB = listAcc.data.data.find((a) => a.id === walletBId);
@@ -200,6 +207,24 @@ async function runSuite(mode, baseUrl, expireInviteFn) {
     const wB = listAcc.data.data.find((a) => a.id === walletBId);
     assert.equal(wA.balance, 750000);
     assert.equal(wB.balance, 250000);
+  });
+
+  await runCase('Concurrent transfers cannot spend the same balance twice', async () => {
+    const wallet = await apiReq(baseUrl, '/accounts', {
+      method: 'POST', token: tokenA,
+      body: { name: 'Race test', type: 'cash', initial_balance: 100000 },
+    });
+    assert.equal(wallet.status, 201);
+    const source = wallet.data.data.id;
+    const results = await Promise.all([1, 2].map(n => apiReq(baseUrl, '/transactions/transfer', {
+      method: 'POST', token: tokenA,
+      body: { from_account_id: source, to_account_id: walletBId, amount: 80000,
+        client_request_id: `parallel_${suffix}_${n}` },
+    })));
+    assert.deepEqual(results.map(r => r.status).sort(), [201, 400]);
+    const accounts = (await apiReq(baseUrl, '/accounts', { token: tokenA })).data.data;
+    assert.equal(accounts.find(a => a.id === source).balance, 20000);
+    assert.equal(accounts.find(a => a.id === walletBId).balance, 330000);
   });
 
   await runCase('Debts: create, pay, idempotent pay, overpay block, delete & wallet sync', async () => {
@@ -503,8 +528,8 @@ async function main() {
 
   // 2. Test MongoDB backend on isolated test database
   console.log('\n🧪 Running E2E suite on MongoDB backend...');
-  await mongoose.connect(TEST_MONGO_URI, { dbName: 'homeflow_e2e_test' });
-  await mongoose.connection.dropDatabase();
+  await mongoose.connect(TEST_MONGO_URI, { dbName: 'homeflow_e2e_' + randomUUID() });
+  await Promise.all(Object.values(mongoose.models).map(model => model.init()));
   await seedDefaultCategories();
 
   const mongoApp = express();
@@ -523,14 +548,18 @@ async function main() {
   const mongoServer = mongoApp.listen(MONGO_PORT);
   try {
     totalPassed += await runSuite('MongoDB', `http://127.0.0.1:${MONGO_PORT}/api`, async (invId) => {
-      await HouseholdInvitation.findByIdAndUpdate(invId, {
+      const result = await HouseholdInvitation.updateOne({ id: invId }, {
         $set: { expires_at: new Date(Date.now() - 60_000) },
       });
+      assert.equal(result.matchedCount, 1, 'Expected one invitation to expire');
     });
-    await mongoose.connection.dropDatabase();
   } finally {
     mongoServer.close();
-    await mongoose.disconnect();
+    try {
+      await mongoose.connection.dropDatabase();
+    } finally {
+      await mongoose.disconnect();
+    }
   }
 
   console.log(`\n🎉 ALL E2E TESTS PASSED (${totalPassed} test groups across SQLite & MongoDB)!`);

@@ -828,8 +828,8 @@ sqliteFallbackRouter.post('/transactions/transfer', requireSqliteAuth, (req, res
     return res.status(400).json({ success: false, message: 'Thiếu thông tin chuyển tiền' });
   }
   const parsedAmount = Number(amount);
-  const parsedFee = Number(fee) || 0;
-  if (isNaN(parsedAmount) || parsedAmount <= 0 || parsedFee < 0) {
+  const parsedFee = Number(fee);
+  if (!Number.isFinite(parsedAmount + parsedFee) || parsedAmount <= 0 || parsedFee < 0) {
     return res.status(400).json({ success: false, message: 'Số tiền chuyển phải là số dương lớn hơn 0.' });
   }
   if (from_account_id === to_account_id) {
@@ -845,6 +845,11 @@ sqliteFallbackRouter.post('/transactions/transfer', requireSqliteAuth, (req, res
       .prepare(`SELECT * FROM transaction_transfers WHERE user_id = ? AND client_request_id = ?`)
       .get(req.user.id, normalizedClientReqId);
     if (existingTransfer) {
+      if (existingTransfer.from_account_id !== from_account_id ||
+          existingTransfer.to_account_id !== to_account_id ||
+          existingTransfer.amount !== parsedAmount || existingTransfer.fee !== parsedFee) {
+        return res.status(409).json({ success: false, message: 'Mã yêu cầu đã dùng cho giao dịch khác.' });
+      }
       const fromAcc = db.prepare(`SELECT initial_balance FROM accounts WHERE id = ?`).get(existingTransfer.from_account_id);
       const toAcc = db.prepare(`SELECT initial_balance FROM accounts WHERE id = ?`).get(existingTransfer.to_account_id);
       return res.status(200).json({

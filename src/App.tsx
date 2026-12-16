@@ -1011,7 +1011,7 @@ export function App() {
       if (isReconcilableServerError(err)) {
         await fetchBackendData(true);
         showToastMessage(
-          '⚠️ Kết nối bị gián đoạn hoặc máy chủ phản hồi chậm. Đã đối soát lại số dư mới nhất từ máy chủ.'
+          '⚠️ Kết nối bị gián đoạn hoặc máy chủ phản hồi chậm. Chưa xác nhận được kết quả. Hãy kiểm tra lịch sử trước khi thử lại.'
         );
       } else {
         showToastMessage(`⚠️ Lỗi chuyển tiền: ${err?.message || 'Không thể thực hiện chuyển tiền'}`);
@@ -1099,7 +1099,7 @@ export function App() {
       if (isReconcilableServerError(err)) {
         await fetchBackendData(true);
         showToastMessage(
-          '⚠️ Kết nối bị gián đoạn khi nạp quỹ. Đã đối soát lại số dư và lịch sử từ máy chủ.'
+          '⚠️ Kết nối bị gián đoạn khi nạp quỹ. Chưa xác nhận được kết quả. Hãy kiểm tra lịch sử trước khi thử lại.'
         );
       } else {
         showToastMessage(`⚠️ Lỗi nạp quỹ: ${err?.message || 'Không thể kết nối server'}`);
@@ -1173,7 +1173,7 @@ export function App() {
     } catch (err: any) {
       if (isReconcilableServerError(err)) {
         await fetchBackendData(true);
-        showToastMessage('⚠️ Mất kết nối khi lưu chi tiêu. Đã đối soát lại dữ liệu từ máy chủ.');
+        showToastMessage('⚠️ Mất kết nối khi lưu chi tiêu. Chưa xác nhận được kết quả. Hãy kiểm tra lịch sử trước khi thử lại.');
       } else {
         showToastMessage(`⚠️ Lỗi lưu giao dịch: ${err.message || 'Không thể tạo giao dịch'}`);
       }
@@ -1242,7 +1242,7 @@ export function App() {
     } catch (err: any) {
       if (isReconcilableServerError(err)) {
         await fetchBackendData(true);
-        showToastMessage('⚠️ Mất kết nối khi lưu thu nhập. Đã đối soát lại dữ liệu từ máy chủ.');
+        showToastMessage('⚠️ Mất kết nối khi lưu thu nhập. Chưa xác nhận được kết quả. Hãy kiểm tra lịch sử trước khi thử lại.');
       } else {
         showToastMessage(`⚠️ Lỗi lưu thu nhập: ${err.message || 'Không thể tạo giao dịch'}`);
       }
@@ -1650,7 +1650,7 @@ export function App() {
     } catch (err: any) {
       if (isReconcilableServerError(err)) {
         await fetchBackendData(true);
-        showToastMessage('⚠️ Mất kết nối khi lưu công nợ. Đã đối soát lại dữ liệu từ máy chủ.');
+        showToastMessage('⚠️ Mất kết nối khi lưu công nợ. Chưa xác nhận được kết quả. Hãy kiểm tra lịch sử trước khi thử lại.');
       } else {
         showToastMessage(`⚠️ Lỗi lưu công nợ: ${err?.message || 'Không thể tạo công nợ'}`);
       }
@@ -1699,7 +1699,7 @@ export function App() {
     } catch (err: any) {
       if (isReconcilableServerError(err)) {
         await fetchBackendData(true);
-        showToastMessage('⚠️ Kết nối gián đoạn khi thanh toán công nợ. Đã đối soát lại dữ liệu từ máy chủ.');
+        showToastMessage('⚠️ Kết nối gián đoạn khi thanh toán công nợ. Chưa xác nhận được kết quả. Hãy kiểm tra lịch sử trước khi thử lại.');
       } else {
         showToastMessage(`⚠️ Lỗi thanh toán công nợ: ${err?.message || 'Thao tác thất bại'}`);
       }

@@ -49,8 +49,8 @@ const getAccessibleAccountIds = async (userId) => {
 };
 
 // Helper: Tính số dư động của ví dựa trên giao dịch
-const getAccountBalance = async (accountId) => {
-  const account = await Account.findOne({ id: accountId });
+const getAccountBalance = async (accountId, session = null) => {
+  const account = await Account.findOne({ id: accountId }).session(session);
   if (!account) return 0;
 
   const transactions = await Transaction.aggregate([
@@ -61,7 +61,7 @@ const getAccountBalance = async (accountId) => {
         total: { $sum: '$amount' },
       },
     },
-  ]);
+  ]).session(session);
 
   let incomeTotal = 0;
   let expenseTotal = 0;
@@ -807,8 +807,16 @@ router.delete('/:id', requireAuth, async (req, res, next) => {
 // =============================================================================
 // 7. POST /api/transactions/transfer - Chuyển tiền giữa 2 ví
 // =============================================================================
+// Queue transfers per source wallet, including retries, on standalone MongoDB.
+const pendingTransfers = new Map();
 router.post('/transfer', requireAuth, async (req, res, next) => {
+  const key = req.body?.from_account_id;
+  const previous = pendingTransfers.get(key);
+  let release;
+  const turn = new Promise(resolve => { release = resolve; });
+  pendingTransfers.set(key, turn);
   try {
+    await previous;
     const { from_account_id, to_account_id, amount, fee = 0, note, transfer_date, client_request_id } = req.body;
 
     if (!from_account_id || !to_account_id || amount === undefined || amount === null) {
@@ -819,9 +827,9 @@ router.post('/transfer', requireAuth, async (req, res, next) => {
     }
 
     const parsedAmount = Number(amount);
-    const parsedFee = Number(fee) || 0;
+    const parsedFee = Number(fee);
 
-    if (isNaN(parsedAmount) || parsedAmount <= 0 || parsedFee < 0) {
+    if (!Number.isFinite(parsedAmount + parsedFee) || parsedAmount <= 0 || parsedFee < 0) {
       return res.status(400).json({
         success: false,
         message: 'Số tiền chuyển phải là số dương lớn hơn 0.',
@@ -840,12 +848,32 @@ router.post('/transfer', requireAuth, async (req, res, next) => {
         ? client_request_id.trim()
         : null;
 
-    if (normalizedClientReqId) {
+    const [fromAccess, toAccess] = await Promise.all([
+      userHasAccessToAccount(req.user.id, from_account_id, true),
+      userHasAccessToAccount(req.user.id, to_account_id, true),
+    ]);
+
+    if (!fromAccess.hasAccess || !toAccess.hasAccess || !fromAccess.canWrite || !toAccess.canWrite) {
+      return res.status(403).json({
+        success: false,
+        message: 'Bạn không có quyền chuyển tiền trên một trong hai ví tiền này.',
+      });
+    }
+
+    const replay = async () => {
       const existingTransfer = await TransactionTransfer.findOne({
         user_id: req.user.id,
         client_request_id: normalizedClientReqId,
       });
       if (existingTransfer) {
+        if (existingTransfer.from_account_id !== from_account_id ||
+            existingTransfer.to_account_id !== to_account_id ||
+            existingTransfer.amount !== parsedAmount || existingTransfer.fee !== parsedFee) {
+          return res.status(409).json({ success: false, message: 'Mã yêu cầu đã dùng cho giao dịch khác.' });
+        }
+        if (await Transaction.countDocuments({ transfer_id: existingTransfer.id }) !== 2) {
+          return res.status(409).json({ success: false, message: 'Chưa xác nhận đủ hai giao dịch chuyển tiền.' });
+        }
         const [fromBalance, toBalance] = await Promise.all([
           getAccountBalance(existingTransfer.from_account_id),
           getAccountBalance(existingTransfer.to_account_id),
@@ -863,19 +891,8 @@ router.post('/transfer', requireAuth, async (req, res, next) => {
           },
         });
       }
-    }
-
-    const [fromAccess, toAccess] = await Promise.all([
-      userHasAccessToAccount(req.user.id, from_account_id, true),
-      userHasAccessToAccount(req.user.id, to_account_id, true),
-    ]);
-
-    if (!fromAccess.hasAccess || !toAccess.hasAccess || !fromAccess.canWrite || !toAccess.canWrite) {
-      return res.status(403).json({
-        success: false,
-        message: 'Bạn không có quyền chuyển tiền trên một trong hai ví tiền này.',
-      });
-    }
+    };
+    if (normalizedClientReqId && await replay()) return;
 
     const currentFromBalance = await getAccountBalance(from_account_id);
     if (currentFromBalance < parsedAmount + parsedFee) {
@@ -896,10 +913,16 @@ router.post('/transfer', requireAuth, async (req, res, next) => {
       }
     }
 
-    // 1. Tạo bản ghi bảng transaction_transfers (kèm client_request_id chống trùng)
+    const db = Transaction.db;
+    const hello = await db.db.admin().command({ hello: 1 });
     let transferRecord;
-    try {
-      transferRecord = await TransactionTransfer.create({
+    const writeTransfer = async (session) => {
+      if (session) {
+        // A write conflict forces competing transfers to recheck the balance on retry.
+        await Account.collection.updateOne({ id: from_account_id }, { $inc: { transfer_revision: 1 } }, { session });
+        if (await getAccountBalance(from_account_id, session) < parsedAmount + parsedFee) return false;
+      }
+      transferRecord = new TransactionTransfer({
         from_account_id,
         to_account_id,
         amount: parsedAmount,
@@ -909,64 +932,52 @@ router.post('/transfer', requireAuth, async (req, res, next) => {
         client_request_id: normalizedClientReqId,
         transfer_date: transferDate,
       });
-    } catch (dupErr) {
-      if (dupErr?.code === 11000 && normalizedClientReqId) {
-        const existingTransfer = await TransactionTransfer.findOne({
-          user_id: req.user.id,
-          client_request_id: normalizedClientReqId,
-        });
-        if (existingTransfer) {
-          const [fromBalance, toBalance] = await Promise.all([
-            getAccountBalance(existingTransfer.from_account_id),
-            getAccountBalance(existingTransfer.to_account_id),
-          ]);
-          return res.status(200).json({
-            success: true,
-            deduplicated: true,
-            message: 'Giao dịch chuyển tiền đã được ghi nhận trước đó.',
-            data: existingTransfer,
-            balances: {
-              from_account_id: existingTransfer.from_account_id,
-              from_balance: fromBalance,
-              to_account_id: existingTransfer.to_account_id,
-              to_balance: toBalance,
-            },
-          });
+      await transferRecord.save({ session });
+      try {
+        await Transaction.create([
+          {
+            account_id: from_account_id,
+            user_id: req.user.id,
+            household_id: fromAccess.account.household_id || null,
+            amount: parsedAmount + parsedFee,
+            type: 'expense',
+            note: `Chuyển đến ví ${toAccess.account.name}: ${note || ''}`.trim(),
+            transaction_date: transferDate,
+            is_transfer: true,
+            transfer_id: transferRecord.id,
+          },
+          {
+            account_id: to_account_id,
+            user_id: req.user.id,
+            household_id: toAccess.account.household_id || null,
+            amount: parsedAmount,
+            type: 'income',
+            note: `Nhận từ ví ${fromAccess.account.name}: ${note || ''}`.trim(),
+            transaction_date: transferDate,
+            is_transfer: true,
+            transfer_id: transferRecord.id,
+          },
+        ], { session, ordered: true });
+      } catch (error) {
+        if (!session) {
+          await Transaction.deleteMany({ transfer_id: transferRecord.id });
+          await TransactionTransfer.deleteOne({ id: transferRecord.id });
         }
+        throw error;
       }
-      throw dupErr;
-    }
-
-    // 2 & 3. Tạo đồng bộ 2 giao dịch trừ nguồn & cộng đích (tự hoàn tác cả 2 phía nếu 1 bước lỗi)
+      return true;
+    };
+    let written;
     try {
-      await Transaction.create([
-        {
-          account_id: from_account_id,
-          user_id: req.user.id,
-          household_id: fromAccess.account.household_id || null,
-          amount: parsedAmount + parsedFee,
-          type: 'expense',
-          note: `Chuyển đến ví ${toAccess.account.name}: ${note || ''}`.trim(),
-          transaction_date: transferDate,
-          is_transfer: true,
-          transfer_id: transferRecord.id,
-        },
-        {
-          account_id: to_account_id,
-          user_id: req.user.id,
-          household_id: toAccess.account.household_id || null,
-          amount: parsedAmount,
-          type: 'income',
-          note: `Nhận từ ví ${fromAccess.account.name}: ${note || ''}`.trim(),
-          transaction_date: transferDate,
-          is_transfer: true,
-          transfer_id: transferRecord.id,
-        },
-      ]);
-    } catch (writeErr) {
-      await Transaction.deleteMany({ transfer_id: transferRecord.id });
-      await TransactionTransfer.deleteOne({ id: transferRecord.id });
-      throw writeErr;
+      written = hello.setName || hello.msg === 'isdbgrid'
+        ? await db.transaction(writeTransfer)
+        : await writeTransfer(null);
+    } catch (error) {
+      if (error.code === 11000 && normalizedClientReqId && await replay()) return;
+      throw error;
+    }
+    if (!written) {
+      return res.status(400).json({ success: false, message: 'Số dư ví nguồn không đủ.' });
     }
 
     // Tính toán số dư mới của cả 2 ví
@@ -988,6 +999,9 @@ router.post('/transfer', requireAuth, async (req, res, next) => {
     });
   } catch (error) {
     next(error);
+  } finally {
+    release();
+    if (pendingTransfers.get(key) === turn) pendingTransfers.delete(key);
   }
 });
 
