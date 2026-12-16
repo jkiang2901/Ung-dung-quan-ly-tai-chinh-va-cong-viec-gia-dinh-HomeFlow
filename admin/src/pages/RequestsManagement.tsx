@@ -7,6 +7,7 @@ export interface CustomerRequestItem {
   id: string;
   userId: string;
   userEmail: string;
+  contactEmail?: string;
   userName: string;
   type: 'delete_account' | 'support' | 'feature' | 'other';
   title: string;
@@ -176,7 +177,8 @@ export const RequestsManagement: React.FC = () => {
                     </div>
                     <h3 className="text-base font-bold text-slate-900">{item.title}</h3>
                     <p className="text-xs text-slate-500">
-                      Người gửi: <strong className="text-slate-700">{item.userName}</strong> ({item.userEmail}) •{' '}
+                      Người gửi: <strong className="text-slate-700">{item.userName}</strong> ({item.userEmail}) • Email phản hồi:{' '}
+                      <strong className="text-blue-700">{item.contactEmail || item.userEmail}</strong> •{' '}
                       {formatAdminDate(item.createdAt)}
                     </p>
                   </div>

@@ -228,6 +228,12 @@ class ApiService {
         method: 'PUT',
         body: JSON.stringify(payload),
       }),
+
+    changePassword: (payload: { currentPassword: string; newPassword: string }) =>
+      this.request<{ success: boolean; message: string }>('/auth/password', {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }),
   };
 
   // --- 2. VÍ TIỀN (ACCOUNTS) API ---
@@ -498,7 +504,7 @@ class ApiService {
   requests = {
     listMy: () =>
       this.request<{ success: boolean; data: any[] }>('/requests/my'),
-    create: (payload: { type: 'delete_account' | 'support' | 'feature' | 'other'; title: string; message: string }) =>
+    create: (payload: { type: 'delete_account' | 'support' | 'feature' | 'other'; title: string; message: string; contact_email?: string }) =>
       this.request<{ success: boolean; message: string; data: any }>('/requests', {
         method: 'POST',
         body: JSON.stringify(payload),
@@ -569,8 +575,10 @@ export const mapBackendTaskToUi = (t: any): import('../types').HouseholdTask => 
   id: t.id,
   title: t.title,
   time: t.time || '',
+  dueDate: t.due_date || undefined,
   amount: t.amount || 0,
   assignedTo: t.assigned_to || 'Tôi',
+  assignedToUserId: t.assigned_to_user_id || undefined,
   avatarUrl: t.avatar_url || '',
   tag: t.tag || 'Gia đình',
   priority: Boolean(t.priority),

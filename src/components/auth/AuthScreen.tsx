@@ -26,6 +26,7 @@ import {
 } from 'lucide-react-native';
 import { getRoleLabel, type AuthUser, type RoleType } from '../../types';
 import { api } from '../../services/api';
+import { DEFAULT_CUTE_AVATAR } from '../../utils/avatars';
 
 export type AuthMode = 'login' | 'register' | 'forgot' | 'recover';
 
@@ -120,7 +121,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess, inviteIn
         phone: res.user.phone || undefined,
         role: backendRole,
         roleLabel: getRoleLabel(backendRole),
-        avatar: res.user.avatar_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=250',
+        avatar: res.user.avatar_url || DEFAULT_CUTE_AVATAR,
         personalBalance: 0,
       };
 
@@ -172,7 +173,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess, inviteIn
         phone: regPhone.trim() || undefined,
         role,
         roleLabel: getRoleLabel(role),
-        avatar: res.user.avatar_url || 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&q=80&w=250',
+        avatar: res.user.avatar_url || DEFAULT_CUTE_AVATAR,
         personalBalance: 0,
       };
 

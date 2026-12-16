@@ -457,6 +457,7 @@ sqliteFallbackRouter.post('/households/:id/invitations', requireSqliteAuth, (req
   }
 
   const token = uuidv4().replace(/-/g, '');
+  const shortCode = `HF${token.slice(0, 6).toUpperCase()}`;
   const id = uuidv4();
   const now = new Date().toISOString();
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -464,12 +465,13 @@ sqliteFallbackRouter.post('/households/:id/invitations', requireSqliteAuth, (req
   db.prepare(`
     INSERT INTO household_invitations (id, household_id, invited_by_user_id, email, role, invite_code, status, expires_at, created_at)
     VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)
-  `).run(id, householdId, req.user.id, invited_email || '', role, token, expiresAt, now);
+  `).run(id, householdId, req.user.id, invited_email || '', role, shortCode, expiresAt, now);
 
   return res.status(201).json({
     success: true,
-    message: 'Đã tạo đường link mời thành công.',
-    invite_token: token,
+    message: 'Đã tạo đường link & mã mời thành công.',
+    invite_token: shortCode,
+    invite_code: shortCode,
     data: { id, household_id: householdId, role, expires_at: expiresAt },
     mode: 'sqlite_offline',
   });
@@ -521,12 +523,17 @@ sqliteFallbackRouter.get('/households/invitations/:token/info', (req, res) => {
 
 sqliteFallbackRouter.post('/households/invitations/accept', requireSqliteAuth, (req, res) => {
   const db = getSqliteDb();
-  const { token } = req.body;
-  if (!token) return res.status(400).json({ success: false, message: 'Thiếu token' });
+  let rawInput = String(req.body.token || req.body.code || '').trim();
+  if (!rawInput) return res.status(400).json({ success: false, message: 'Vui lòng nhập mã mời hoặc link mời gia đình.' });
+
+  const inviteMatch = rawInput.match(/[?&](?:invite|token)=([^&#]+)/i);
+  if (inviteMatch && inviteMatch[1]) {
+    rawInput = decodeURIComponent(inviteMatch[1]).trim();
+  }
 
   const inv = db.prepare(`
-    SELECT * FROM household_invitations WHERE invite_code = ? AND status = 'pending'
-  `).get(token);
+    SELECT * FROM household_invitations WHERE (invite_code = ? OR invite_code = ?) AND status = 'pending'
+  `).get(rawInput, rawInput.toUpperCase());
 
   if (!inv) {
     return res.status(404).json({ success: false, message: 'Lời mời không hợp lệ hoặc đã được sử dụng.' });

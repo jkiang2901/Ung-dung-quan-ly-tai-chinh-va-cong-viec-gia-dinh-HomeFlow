@@ -1,21 +1,37 @@
-import React from 'react';
-import { View, Text, TouchableOpacity, Image, ScrollView, StyleSheet } from 'react-native';
+import React, { useState } from 'react';
+import { View, Text, TouchableOpacity, Image, ScrollView, StyleSheet, TextInput, ActivityIndicator } from 'react-native';
 import type { FamilyMember, RoleType } from '../../types';
-import { UserPlus, ShieldCheck, Heart, UserCheck } from 'lucide-react-native';
+import { UserPlus, ShieldCheck, Heart, KeyRound } from 'lucide-react-native';
 import { useTheme } from '../../context/ThemeContext';
 
 interface FamilyTabProps {
   members: FamilyMember[];
   userRole?: RoleType;
   onOpenInviteModal?: () => void;
+  onJoinByCode?: (code: string) => Promise<boolean>;
 }
 
 export const FamilyTab: React.FC<FamilyTabProps> = ({
   members,
   userRole = 'OWNER',
   onOpenInviteModal,
+  onJoinByCode,
 }) => {
   const { colors } = useTheme();
+  const [joinCode, setJoinCode] = useState('');
+  const [joining, setJoining] = useState(false);
+
+  const handleJoinPress = async () => {
+    const trimmed = joinCode.trim();
+    if (!trimmed || !onJoinByCode) return;
+    setJoining(true);
+    try {
+      const ok = await onJoinByCode(trimmed);
+      if (ok) setJoinCode('');
+    } finally {
+      setJoining(false);
+    }
+  };
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
@@ -88,6 +104,45 @@ export const FamilyTab: React.FC<FamilyTabProps> = ({
           ))}
         </View>
       </View>
+
+      {/* Join another family by invite code or link */}
+      {onJoinByCode && (
+        <View style={styles.joinCard}>
+          <View style={styles.joinHeaderRow}>
+            <KeyRound size={16} color={colors.primary} />
+            <Text style={styles.joinTitle}>Tham gia gia đình bằng mã mời</Text>
+          </View>
+          <Text style={styles.joinSub}>
+            Nếu đường link mời không mở được, hãy dán Mã mời (VD: HFA1B2C3) hoặc link mời vào đây:
+          </Text>
+          <View style={styles.joinInputRow}>
+            <TextInput
+              value={joinCode}
+              onChangeText={setJoinCode}
+              placeholder="Nhập mã mời (VD: HFA1B2C3)..."
+              placeholderTextColor="#94A3B8"
+              autoCapitalize="characters"
+              style={styles.joinInput}
+            />
+            <TouchableOpacity
+              onPress={handleJoinPress}
+              disabled={joining || !joinCode.trim()}
+              style={[
+                styles.joinBtn,
+                { backgroundColor: colors.primary },
+                (joining || !joinCode.trim()) && { opacity: 0.55 },
+              ]}
+              activeOpacity={0.8}
+            >
+              {joining ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Text style={styles.joinBtnText}>Tham gia</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
 
       {/* Rules & Roles Info */}
       <View style={styles.infoBox}>
@@ -257,6 +312,57 @@ const styles = StyleSheet.create({
   roleBadgeText: {
     fontSize: 10,
     fontWeight: '800',
+  },
+  joinCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    gap: 8,
+  },
+  joinHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  joinTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  joinSub: {
+    fontSize: 12,
+    color: '#64748B',
+    lineHeight: 17,
+  },
+  joinInputRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 4,
+  },
+  joinInput: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  joinBtn: {
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  joinBtnText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#FFFFFF',
   },
   infoBox: {
     padding: 16,

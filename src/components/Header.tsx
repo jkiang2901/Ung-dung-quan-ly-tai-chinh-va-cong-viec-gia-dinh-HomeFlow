@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, Image, StyleSheet } from 'react-native';
-import { Bell, Home, LogOut } from 'lucide-react-native';
+import { Home, LogOut } from 'lucide-react-native';
 import type { FamilyMember, AuthUser } from '../types';
 import { useTheme } from '../context/ThemeContext';
 
@@ -44,19 +44,9 @@ export const Header: React.FC<HeaderProps> = ({
         </View>
       </TouchableOpacity>
 
-      {/* Right Actions: Notifications, Current User & Logout */}
+      {/* Right Actions: Current User & Logout */}
       <View style={styles.rightActions}>
-        {/* Notification Bell */}
-        <TouchableOpacity
-          onPress={onOpenNotifications}
-          style={styles.bellButton}
-          activeOpacity={0.7}
-        >
-          <Bell size={19} color="#334155" />
-          <View style={styles.unreadDot} />
-        </TouchableOpacity>
-
-        {/* Current user avatar — bấm vào để cập nhật thông tin cá nhân trên MongoDB Atlas */}
+        {/* Current user avatar — bấm vào để mở màn hình Cài đặt */}
         {currentUser ? (
           <View style={styles.userProfilePill}>
             <TouchableOpacity

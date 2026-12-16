@@ -47,24 +47,19 @@ export const PersonalWalletCard: React.FC<PersonalWalletCardProps> = ({
             <User size={13} color={colors.primary} strokeWidth={2.5} />
             <Text style={[styles.userBadgeText, { color: colors.primary }]}>VÍ CÁ NHÂN • {userName.toUpperCase()}</Text>
           </View>
-          <View style={styles.officialTag}>
-            <Text style={[styles.officialText, { color: colors.textLight }]}>Tài khoản riêng</Text>
-          </View>
         </View>
       </View>
 
       {/* Main Balance Display */}
       <View style={styles.balanceContainer}>
-        <Text style={styles.balanceLabel}>Số dư khả dụng</Text>
-        <View style={styles.balanceRow}>
-          <Text style={styles.balanceAmount}>
-            {showBalance ? formatMoney(balance) : '••••••••'}
-          </Text>
-          <Text style={styles.currencySymbol}>đ</Text>
+        <View style={styles.balanceLabelRow}>
+          <Text style={styles.balanceLabel}>Số dư khả dụng</Text>
           <TouchableOpacity
             onPress={() => setShowBalance(!showBalance)}
-            style={[styles.eyeButton, { marginLeft: 10 }]}
+            style={styles.eyeButton}
             activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel={showBalance ? 'Ẩn số dư' : 'Hiện số dư'}
           >
             {showBalance ? (
               <Eye size={16} color="#A7F3D0" />
@@ -72,6 +67,12 @@ export const PersonalWalletCard: React.FC<PersonalWalletCardProps> = ({
               <EyeOff size={16} color="#A7F3D0" />
             )}
           </TouchableOpacity>
+        </View>
+        <View style={styles.balanceRow}>
+          <Text style={styles.balanceAmount}>
+            {showBalance ? formatMoney(balance) : '••••••••'}
+          </Text>
+          <Text style={styles.currencySymbol}>đ</Text>
         </View>
       </View>
 

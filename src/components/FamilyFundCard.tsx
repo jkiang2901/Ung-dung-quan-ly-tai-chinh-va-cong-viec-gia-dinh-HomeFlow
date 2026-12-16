@@ -24,9 +24,6 @@ export const FamilyFundCard: React.FC<FamilyFundCardProps> = ({ balance }) => {
       <View style={styles.topRow}>
         <View style={styles.badgeRow}>
           <Text style={styles.badgeTitle}>QUỸ GIA ĐÌNH CHUNG</Text>
-          <View style={styles.officialTag}>
-            <Text style={styles.officialText}>Chính thức</Text>
-          </View>
         </View>
 
         <TouchableOpacity
@@ -49,19 +46,6 @@ export const FamilyFundCard: React.FC<FamilyFundCardProps> = ({ balance }) => {
             {showBalance ? formatMoney(balance) : '••••••••'}
           </Text>
           <Text style={styles.currencySymbol}>đ</Text>
-        </View>
-      </View>
-
-      {/* Bottom info stats pills */}
-      <View style={styles.bottomRow}>
-        <View style={styles.statPill}>
-          <TrendingUp size={14} color="#6EE7B7" />
-          <Text style={styles.statHighlight}>+12.4%</Text>
-          <Text style={styles.statSubtext}>so với tháng 09</Text>
-        </View>
-
-        <View style={styles.statPill}>
-          <Text style={styles.statSubtext}>3 nguồn đóng góp</Text>
         </View>
       </View>
     </View>

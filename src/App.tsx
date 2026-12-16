@@ -17,7 +17,7 @@ import { WalletModal } from './components/modals/WalletModal';
 import { StatementModal } from './components/modals/StatementModal';
 import { BudgetLimitModal } from './components/modals/BudgetLimitModal';
 import { InviteMemberModal } from './components/modals/InviteMemberModal';
-import { EditProfileModal } from './components/modals/EditProfileModal';
+import { SettingsScreen } from './components/SettingsScreen';
 import { WalletTab, type SpendingPlanItem } from './components/tabs/WalletTab';
 import { StatisticsTab } from './components/tabs/StatisticsTab';
 import { TasksTab } from './components/tabs/TasksTab';
@@ -50,6 +50,7 @@ import type {
   UserPreferences,
 } from './types';
 import { DEFAULT_USER_PREFERENCES, getRoleLabel } from './types';
+import { DEFAULT_CUTE_AVATAR } from './utils/avatars';
 
 export function App() {
   const [showSplash, setShowSplash] = useState<boolean>(true);
@@ -317,7 +318,7 @@ export function App() {
             email: res.user.email,
             role: restoredRole,
             roleLabel: getRoleLabel(restoredRole),
-            avatar: res.user.avatar_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=250',
+            avatar: res.user.avatar_url || DEFAULT_CUTE_AVATAR,
             personalBalance: 0,
           });
         }
@@ -358,8 +359,16 @@ export function App() {
       ]);
 
       let activeHhId = currentHouseholdId;
+      if (!activeHhId && typeof window !== 'undefined' && window.localStorage) {
+        try {
+          activeHhId = window.localStorage.getItem('homeflow_active_household_id');
+        } catch {}
+      }
       if (hhRes.success && Array.isArray(hhRes.data) && hhRes.data.length > 0) {
-        const activeHh = hhRes.data[0];
+        const activeHh =
+          (activeHhId && hhRes.data.find((h: any) => h.id === activeHhId)) ||
+          hhRes.data.find((h: any) => h.my_role && h.my_role !== 'owner') ||
+          hhRes.data[0];
         activeHhId = activeHh.id;
         setCurrentHouseholdId(activeHh.id);
 
@@ -382,7 +391,7 @@ export function App() {
               name: m.display_name || m.name || 'Thành viên',
               role: mRole,
               roleLabel: getRoleLabel(mRole),
-              avatar: m.avatar_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=250',
+              avatar: m.avatar_url || DEFAULT_CUTE_AVATAR,
               email: m.email || '',
             };
           });
@@ -551,6 +560,7 @@ export function App() {
         window.localStorage.removeItem('homeflow_wallets');
         window.localStorage.removeItem('homeflow_debts');
         window.localStorage.removeItem('homeflow_budget_limits');
+        window.localStorage.removeItem('homeflow_active_household_id');
       } catch {}
     }
     showToastMessage('Đã đăng xuất khỏi tài khoản');
@@ -1100,8 +1110,16 @@ export function App() {
             window.localStorage.removeItem('homeflow_pending_invite_token');
           }
         }
+        if (res.household_id) {
+          setCurrentHouseholdId(res.household_id);
+          if (typeof window !== 'undefined' && window.localStorage) {
+            try {
+              window.localStorage.setItem('homeflow_active_household_id', res.household_id);
+            } catch {}
+          }
+        }
         setPendingInvitation(null);
-        await fetchBackendData();
+        await fetchBackendData(true);
       } else {
         showToastMessage(`⚠️ ${res.message || 'Không thể chấp nhận lời mời'}`);
       }
@@ -1109,6 +1127,30 @@ export function App() {
       showToastMessage(`⚠️ Lỗi: ${err.message || 'Không thể chấp nhận lời mời'}`);
     } finally {
       setIsAcceptingInvite(false);
+    }
+  };
+
+  const handleJoinByCode = async (codeOrLink: string): Promise<boolean> => {
+    try {
+      const res = await api.households.acceptInvitation(codeOrLink);
+      if (res.success) {
+        if (res.household_id) {
+          setCurrentHouseholdId(res.household_id);
+          if (typeof window !== 'undefined' && window.localStorage) {
+            try {
+              window.localStorage.setItem('homeflow_active_household_id', res.household_id);
+            } catch {}
+          }
+        }
+        await fetchBackendData(true);
+        showToastMessage('🎉 Đã tham gia gia đình thành công!');
+        return true;
+      }
+      showToastMessage(`⚠️ ${res.message || 'Mã mời không hợp lệ'}`);
+      return false;
+    } catch (err: any) {
+      showToastMessage(`⚠️ ${err?.message || 'Mã mời không hợp lệ hoặc đã hết hạn'}`);
+      return false;
     }
   };
 
@@ -1139,11 +1181,14 @@ export function App() {
       const res = await api.tasks.create({
         title: newTask.title,
         time: newTask.time,
+        due_date: newTask.dueDate,
         amount: newTask.amount,
         assigned_to: newTask.assignedTo,
+        assigned_to_user_id: newTask.assignedToUserId,
         avatar_url: newTask.avatarUrl,
         tag: newTask.tag,
         priority: newTask.priority,
+        household_id: currentHouseholdId || undefined,
       });
 
       if (res.success && res.data) {
@@ -1490,6 +1535,7 @@ export function App() {
             members={members}
             userRole={userRole}
             onOpenInviteModal={() => setInviteModalVisible(true)}
+            onJoinByCode={handleJoinByCode}
           />
         );
 
@@ -1524,6 +1570,22 @@ export function App() {
             invited_by_name: pendingInvitation.invited_by_name,
             role_label: pendingInvitation.role_label,
           } : null}
+        />
+      ) : editProfileVisible ? (
+        <SettingsScreen
+          currentUser={currentUser}
+          wallets={wallets}
+          preferences={userPreferences}
+          onBack={() => setEditProfileVisible(false)}
+          onProfileUpdated={(updatedUser) => {
+            setCurrentUser(updatedUser);
+            showToastMessage('✅ Đã cập nhật thông tin tài khoản!');
+          }}
+          onPreferencesUpdated={handleUpdatePreferences}
+          onLogout={() => {
+            setEditProfileVisible(false);
+            handleLogout();
+          }}
         />
       ) : (
         <View style={styles.innerContainer}>
@@ -1624,19 +1686,6 @@ export function App() {
             onClose={() => setInviteModalVisible(false)}
             onSendInvitation={handleSendInvitation}
             onCancelInvitation={handleCancelInvitation}
-          />
-
-          <EditProfileModal
-            visible={editProfileVisible}
-            currentUser={currentUser}
-            wallets={wallets}
-            preferences={userPreferences}
-            onClose={() => setEditProfileVisible(false)}
-            onProfileUpdated={(updatedUser) => {
-              setCurrentUser(updatedUser);
-              showToastMessage('✅ Đã cập nhật thông tin cá nhân!');
-            }}
-            onPreferencesUpdated={handleUpdatePreferences}
           />
         </View>
       )}

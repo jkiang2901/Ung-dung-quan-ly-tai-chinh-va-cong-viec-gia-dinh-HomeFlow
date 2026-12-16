@@ -60,8 +60,10 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  // Link invite state
+  // Link & code invite state
   const [generatedLink, setGeneratedLink] = useState<string>('');
+  const [inviteCode, setInviteCode] = useState<string>('');
+  const [copiedCode, setCopiedCode] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
 
@@ -109,6 +111,7 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({
             : 'https://homeflow.app';
         const fullLink = `${baseUrl}?invite=${res.invite_token}`;
         setGeneratedLink(fullLink);
+        setInviteCode((res as any).invite_code || res.invite_token);
         if (onInviteLinkGenerated) {
           onInviteLinkGenerated(res.invite_token, roleToUse);
         }
@@ -120,6 +123,19 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({
     } finally {
       setIsGenerating(false);
     }
+  };
+
+  const handleCopyCode = () => {
+    if (!inviteCode) return;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard) {
+        navigator.clipboard.writeText(inviteCode);
+      } else if (Clipboard && Clipboard.setString) {
+        Clipboard.setString(inviteCode);
+      }
+    } catch {}
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 2500);
   };
 
   const handleCopyLink = () => {
@@ -291,7 +307,20 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({
                     {/* Tab 1: Invite Link */}
                     {tab === 'link' ? (
                       <View style={styles.linkContainer}>
-                        <Text style={styles.label}>Đường link mời gia nhập</Text>
+                        <Text style={styles.label}>Mã mời gia đình (nhập trực tiếp trong app)</Text>
+                        <View style={styles.linkBox}>
+                          <Text style={[styles.linkInput, { fontWeight: '800', letterSpacing: 1.5, color: '#056839' }]}>
+                            {inviteCode || (isGenerating ? 'Đang tạo...' : '---')}
+                          </Text>
+                          <TouchableOpacity
+                            onPress={handleCopyCode}
+                            style={styles.refreshBtn}
+                          >
+                            {copiedCode ? <Check size={16} color="#056839" /> : <Copy size={16} color="#64748B" />}
+                          </TouchableOpacity>
+                        </View>
+
+                        <Text style={styles.label}>Hoặc đường link mời gia nhập</Text>
                         <View style={styles.linkBox}>
                           <TextInput
                             value={generatedLink}

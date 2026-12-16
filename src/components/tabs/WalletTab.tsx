@@ -294,9 +294,6 @@ export const WalletTab: React.FC<WalletTabProps> = ({
           <View style={styles.heroTopRow}>
             <View style={styles.badgeRow}>
               <Text style={styles.heroSub}>QUỸ GIA ĐÌNH CHUNG</Text>
-              <View style={styles.officialTag}>
-                <Text style={styles.officialText}>Quỹ chung chính thức</Text>
-              </View>
             </View>
           </View>
 
@@ -320,13 +317,7 @@ export const WalletTab: React.FC<WalletTabProps> = ({
             </TouchableOpacity>
           </View>
 
-          <View style={styles.heroFooter}>
-            <View style={styles.growthRow}>
-              <TrendingUp size={14} color="#6EE7B7" />
-              <Text style={styles.growthText}>+12.4%</Text>
-              <Text style={styles.growthSub}>so với tháng trước</Text>
-            </View>
-
+          <View style={[styles.heroFooter, { justifyContent: 'flex-end' }]}>
             <TouchableOpacity
               onPress={onOpenDeposit}
               activeOpacity={0.8}
