@@ -4,29 +4,36 @@ import { Account } from '../models/Account.js';
 import { Category } from '../models/Category.js';
 import { TransactionTransfer } from '../models/TransactionTransfer.js';
 import { HouseholdMember } from '../models/HouseholdMember.js';
+import { Profile } from '../models/Profile.js';
 import { requireAuth } from '../middleware/auth.js';
 
 const router = express.Router();
 
 // Helper: Kiểm tra quyền truy cập vào ví (account)
-const userHasAccessToAccount = async (userId, accountId) => {
+const userHasAccessToAccount = async (userId, accountId, requireWrite = false) => {
   const account = await Account.findOne({ id: accountId });
-  if (!account) return { hasAccess: false, account: null };
+  if (!account) return { hasAccess: false, account: null, canWrite: false };
 
   if (account.owner_user_id === userId) {
-    return { hasAccess: true, account };
+    return { hasAccess: true, account, canWrite: true };
   }
 
   if (account.household_id) {
-    const isMember = await HouseholdMember.exists({
+    const member = await HouseholdMember.findOne({
       household_id: account.household_id,
       user_id: userId,
       status: 'active',
     });
-    if (isMember) return { hasAccess: true, account };
+    if (member) {
+      const canWrite = member.role !== 'viewer';
+      if (requireWrite && !canWrite) {
+        return { hasAccess: true, account, canWrite: false };
+      }
+      return { hasAccess: true, account, canWrite };
+    }
   }
 
-  return { hasAccess: false, account };
+  return { hasAccess: false, account, canWrite: false };
 };
 
 // Helper: Lấy danh sách ID các ví mà user có quyền truy cập
@@ -149,23 +156,35 @@ router.get('/', requireAuth, async (req, res, next) => {
       .skip(skip)
       .limit(limitNum);
 
-    // Gắn thêm thông tin chi tiết ví và danh mục
-    const enriched = await Promise.all(
-      transactions.map(async (t) => {
-        const [acc, cat] = await Promise.all([
-          Account.findOne({ id: t.account_id }).select('name type currency'),
-          t.category_id ? Category.findOne({ id: t.category_id }).select('name icon color') : null,
-        ]);
+    // Gắn thêm thông tin chi tiết ví, danh mục và người thực hiện
+    const accIds = [...new Set(transactions.map((t) => t.account_id).filter(Boolean))];
+    const catIds = [...new Set(transactions.map((t) => t.category_id).filter(Boolean))];
+    const userIds = [...new Set(transactions.map((t) => t.user_id).filter(Boolean))];
 
-        return {
-          ...t.toJSON(),
-          account_name: acc?.name || null,
-          category_name: cat?.name || null,
-          category_icon: cat?.icon || null,
-          category_color: cat?.color || null,
-        };
-      })
-    );
+    const [accs, cats, profs] = await Promise.all([
+      accIds.length ? Account.find({ id: { $in: accIds } }).select('id name type currency household_id') : [],
+      catIds.length ? Category.find({ id: { $in: catIds } }).select('id name icon color') : [],
+      userIds.length ? Profile.find({ id: { $in: userIds } }).select('id display_name avatar_url') : [],
+    ]);
+
+    const accById = new Map(accs.map((a) => [a.id, a]));
+    const catById = new Map(cats.map((c) => [c.id, c]));
+    const profById = new Map(profs.map((p) => [p.id, p]));
+
+    const enriched = transactions.map((t) => {
+      const acc = accById.get(t.account_id);
+      const cat = t.category_id ? catById.get(t.category_id) : null;
+      const prof = t.user_id ? profById.get(t.user_id) : null;
+      return {
+        ...t.toJSON(),
+        account_name: acc?.name || null,
+        account_household_id: acc?.household_id || null,
+        category_name: cat?.name || null,
+        category_icon: cat?.icon || null,
+        category_color: cat?.color || null,
+        user_name: prof?.display_name || null,
+      };
+    });
 
     res.json({
       success: true,
@@ -435,15 +454,20 @@ router.get('/:id', requireAuth, async (req, res, next) => {
       });
     }
 
-    const [acc, cat] = await Promise.all([
+    const [acc, cat, prof] = await Promise.all([
       Account.findOne({ id: transaction.account_id }),
       transaction.category_id ? Category.findOne({ id: transaction.category_id }) : null,
+      transaction.user_id ? Profile.findOne({ id: transaction.user_id }).select('id display_name') : null,
     ]);
 
     res.json({
       success: true,
       data: {
         ...transaction.toJSON(),
+        account_name: acc?.name || null,
+        account_household_id: acc?.household_id || null,
+        category_name: cat?.name || null,
+        user_name: prof?.display_name || null,
         account: acc,
         category: cat,
       },
@@ -482,11 +506,17 @@ router.post('/', requireAuth, async (req, res, next) => {
       });
     }
 
-    const { hasAccess, account } = await userHasAccessToAccount(req.user.id, account_id);
+    const { hasAccess, account, canWrite } = await userHasAccessToAccount(req.user.id, account_id, true);
     if (!hasAccess || !account) {
       return res.status(403).json({
         success: false,
         message: 'Ví không tồn tại hoặc bạn không có quyền ghi giao dịch vào ví này.',
+      });
+    }
+    if (!canWrite) {
+      return res.status(403).json({
+        success: false,
+        message: 'Tài khoản chỉ xem không có quyền thêm giao dịch vào quỹ gia đình.',
       });
     }
 
@@ -541,12 +571,22 @@ router.post('/', requireAuth, async (req, res, next) => {
       is_transfer: false,
     });
 
-    const currentBalance = await getAccountBalance(account.id);
+    const [currentBalance, creatorProfile, catDoc] = await Promise.all([
+      getAccountBalance(account.id),
+      Profile.findOne({ id: req.user.id }).select('display_name'),
+      finalCategoryId ? Category.findOne({ id: finalCategoryId }).select('name icon color') : null,
+    ]);
 
     res.status(201).json({
       success: true,
       message: 'Tạo giao dịch thành công.',
-      data: newTransaction,
+      data: {
+        ...newTransaction.toJSON(),
+        account_name: account.name,
+        account_household_id: account.household_id || null,
+        category_name: catDoc?.name || null,
+        user_name: creatorProfile?.display_name || null,
+      },
       balance: currentBalance,
     });
   } catch (error) {
@@ -567,8 +607,8 @@ router.put('/:id', requireAuth, async (req, res, next) => {
       });
     }
 
-    const { hasAccess } = await userHasAccessToAccount(req.user.id, transaction.account_id);
-    if (!hasAccess) {
+    const { hasAccess, canWrite } = await userHasAccessToAccount(req.user.id, transaction.account_id, true);
+    if (!hasAccess || !canWrite) {
       return res.status(403).json({
         success: false,
         message: 'Bạn không có quyền sửa giao dịch này.',
@@ -666,8 +706,8 @@ router.delete('/:id', requireAuth, async (req, res, next) => {
       });
     }
 
-    const { hasAccess } = await userHasAccessToAccount(req.user.id, transaction.account_id);
-    if (!hasAccess) {
+    const { hasAccess, canWrite } = await userHasAccessToAccount(req.user.id, transaction.account_id, true);
+    if (!hasAccess || !canWrite) {
       return res.status(403).json({
         success: false,
         message: 'Bạn không có quyền xóa giao dịch này.',
@@ -742,14 +782,14 @@ router.post('/transfer', requireAuth, async (req, res, next) => {
     }
 
     const [fromAccess, toAccess] = await Promise.all([
-      userHasAccessToAccount(req.user.id, from_account_id),
-      userHasAccessToAccount(req.user.id, to_account_id),
+      userHasAccessToAccount(req.user.id, from_account_id, true),
+      userHasAccessToAccount(req.user.id, to_account_id, true),
     ]);
 
-    if (!fromAccess.hasAccess || !toAccess.hasAccess) {
+    if (!fromAccess.hasAccess || !toAccess.hasAccess || !fromAccess.canWrite || !toAccess.canWrite) {
       return res.status(403).json({
         success: false,
-        message: 'Bạn không có quyền truy cập một trong hai ví tiền này.',
+        message: 'Bạn không có quyền chuyển tiền trên một trong hai ví tiền này.',
       });
     }
 

@@ -77,7 +77,7 @@ export const TodayTasks: React.FC<TodayTasksProps> = ({ tasks, onToggleTask, onV
                       <Text style={styles.timeText}>{task.time}</Text>
                     </View>
                   )}
-                  {Boolean(task.amount && task.amount > 0) && (
+                  {task.amount !== undefined && task.amount > 0 && (
                     <View style={styles.amountBadge}>
                       <Text style={styles.amountText}>
                         💵 {formatMoney(task.amount)} đ

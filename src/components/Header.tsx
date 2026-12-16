@@ -53,9 +53,16 @@ export const Header: React.FC<HeaderProps> = ({
           onPress={onOpenNotifications}
           style={styles.bellButton}
           activeOpacity={0.7}
+          accessibilityLabel={`Thông báo (${unreadCount})`}
         >
           <Bell size={19} color="#334155" />
-          {unreadCount > 0 && <View style={styles.unreadDot} />}
+          {unreadCount > 0 && (
+            <View style={styles.unreadBadge}>
+              <Text style={styles.unreadBadgeText}>
+                {unreadCount > 9 ? '9+' : String(unreadCount)}
+              </Text>
+            </View>
+          )}
         </TouchableOpacity>
 
         {/* Current user avatar — bấm vào để mở màn hình Cài đặt */}
@@ -153,16 +160,25 @@ const styles = StyleSheet.create({
     backgroundColor: '#F8FAFC',
     position: 'relative',
   },
-  unreadDot: {
+  unreadBadge: {
     position: 'absolute',
-    top: 6,
-    right: 6,
-    width: 9,
-    height: 9,
-    borderRadius: 4.5,
+    top: 2,
+    right: 2,
+    minWidth: 16,
+    height: 16,
+    paddingHorizontal: 4,
+    borderRadius: 8,
     backgroundColor: '#EF4444',
     borderWidth: 1.5,
     borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  unreadBadgeText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    lineHeight: 11,
   },
   avatarStack: {
     flexDirection: 'row',

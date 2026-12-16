@@ -29,6 +29,7 @@ import { AuthScreen } from './components/auth/AuthScreen';
 import { ThemeProvider } from './context/ThemeContext';
 import {
   api,
+  ApiError,
   mapBackendAccountToWallet,
   mapBackendTransactionToUi,
   mapBackendTaskToUi,
@@ -191,8 +192,14 @@ export function App() {
     pendingInvitationRef.current = pendingInvitation;
   }, [pendingInvitation]);
   const [incomingInvitations, setIncomingInvitations] = useState<InvitationInfo[]>([]);
+  const [dismissedUrlInvite, setDismissedUrlInvite] = useState<InvitationInfo | null>(null);
+  const [inviteModalError, setInviteModalError] = useState<string | null>(null);
   const shownIncomingIdsRef = useRef<Set<string>>(new Set());
   const [isAcceptingInvite, setIsAcceptingInvite] = useState<boolean>(false);
+  const isAcceptingRef = useRef<boolean>(false);
+  const isRejectingRef = useRef<boolean>(false);
+  const isSendingInviteRef = useRef<boolean>(false);
+  const cancellingIdsRef = useRef<Set<string>>(new Set());
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const isFetchingRef = useRef<boolean>(false);
 
@@ -234,10 +241,11 @@ export function App() {
     .reduce((sum, t) => sum + Math.abs(t.amount || 0), 0);
 
   // Số dư hiển thị của Quỹ gia đình chung ĐỘC LẬP
-  const fundBalance =
-    familyFundBalance > 0 || totalFundOutflows > 0
-      ? familyFundBalance
-      : Math.max(0, totalContributions - totalFundOutflows);
+  const fundBalance = fundAccountId
+    ? familyFundBalance
+    : (familyFundBalance > 0 || totalFundOutflows > 0
+        ? familyFundBalance
+        : Math.max(0, totalContributions - totalFundOutflows));
 
   // Số dư ví cá nhân: tính từ tổng số dư các ví cá nhân đang active
   const personalWallets = wallets.filter(
@@ -275,6 +283,51 @@ export function App() {
     }
   };
 
+  const isTerminalInviteError = (err: unknown): boolean => {
+    if (err instanceof ApiError) {
+      return [400, 404, 409, 410].includes(err.status);
+    }
+    return false;
+  };
+
+  const loadInviteFromToken = useCallback(async (inviteToken: string, showErrorToast: boolean = true) => {
+    try {
+      const res = await api.households.getInvitationInfo(inviteToken);
+      if (res.success && res.data) {
+        const info: InvitationInfo = {
+          token: inviteToken,
+          invitation_id: res.data.invitation_id,
+          household_id: res.data.household_id,
+          household_name: res.data.household_name,
+          currency: res.data.currency,
+          members_count: res.data.members_count,
+          invited_by_name: res.data.invited_by_name,
+          invited_email: res.data.invited_email,
+          role: res.data.role,
+          role_label: res.data.role_label,
+          expires_at: res.data.expires_at,
+        };
+        setInviteModalError(null);
+        setDismissedUrlInvite(null);
+        setPendingInvitation(info);
+        return info;
+      } else {
+        clearPendingInviteFromStorage();
+        setDismissedUrlInvite(null);
+      }
+    } catch (err: any) {
+      console.warn('Lỗi đọc thông tin lời mời:', err);
+      if (isTerminalInviteError(err)) {
+        clearPendingInviteFromStorage();
+        setDismissedUrlInvite(null);
+      }
+      if (showErrorToast && err?.message) {
+        showToastMessage(`⚠️ ${err.message}`);
+      }
+    }
+    return null;
+  }, []);
+
   // Phát hiện và xử lý link mời gia nhập (?invite=TOKEN hoặc ?token=TOKEN hoặc hash)
   useEffect(() => {
     if (typeof window !== 'undefined' && window.location) {
@@ -290,7 +343,7 @@ export function App() {
         }
       }
 
-      // Khôi phục từ localStorage nếu trước đó chưa đăng nhập
+      // Khôi phục từ localStorage nếu trước đó chưa đăng nhập hoặc mất mạng
       if (!inviteToken && window.localStorage) {
         inviteToken = window.localStorage.getItem('homeflow_pending_invite_token');
       }
@@ -299,37 +352,10 @@ export function App() {
         if (window.localStorage) {
           window.localStorage.setItem('homeflow_pending_invite_token', inviteToken);
         }
-        api.households
-          .getInvitationInfo(inviteToken)
-          .then((res) => {
-            if (res.success && res.data) {
-              setPendingInvitation({
-                token: inviteToken!,
-                invitation_id: res.data.invitation_id,
-                household_id: res.data.household_id,
-                household_name: res.data.household_name,
-                currency: res.data.currency,
-                members_count: res.data.members_count,
-                invited_by_name: res.data.invited_by_name,
-                invited_email: res.data.invited_email,
-                role: res.data.role,
-                role_label: res.data.role_label,
-                expires_at: res.data.expires_at,
-              });
-            } else {
-              clearPendingInviteFromStorage();
-            }
-          })
-          .catch((err: any) => {
-            console.warn('Lỗi đọc thông tin lời mời:', err);
-            clearPendingInviteFromStorage();
-            if (err?.message) {
-              showToastMessage(`⚠️ ${err.message}`);
-            }
-          });
+        loadInviteFromToken(inviteToken, true);
       }
     }
-  }, [currentUser?.id]);
+  }, [currentUser?.id, loadInviteFromToken]);
 
   // Khôi phục phiên đăng nhập thật nếu đã lưu token trong localStorage
   useEffect(() => {
@@ -366,26 +392,11 @@ export function App() {
     isFetchingRef.current = true;
 
     try {
-      // 1. Tải danh sách giao dịch trước để nhận diện chính xác các khoản đóng góp quỹ
-      const transactionsRes = await api.transactions.list({ limit: 50 });
-      let currentTransactions = transactions;
-      if (transactionsRes.success && Array.isArray(transactionsRes.data)) {
-        const mappedTx = transactionsRes.data.map((transaction) =>
-          mapBackendTransactionToUi(transaction)
-        );
-        currentTransactions = mappedTx;
-        setTransactions(mappedTx);
-      }
-
-      // Tính tổng tiền đã đóng góp vào Quỹ chung từ transactions
-      const contribTotal = currentTransactions
-        .filter((t) => t.type === 'contribution')
-        .reduce((sum, t) => sum + Math.abs(t.amount || 0), 0);
-
-      // 2. Tải thông tin gia đình & danh sách ví tiền từ MongoDB
-      const [hhRes, accountsRes] = await Promise.all([
+      // 1. Tải song song gia đình, ví tiền và trang giao dịch đầu tiên
+      const [hhRes, accountsRes, firstTxRes] = await Promise.all([
         api.households.list(),
         api.accounts.list(),
+        api.transactions.list({ limit: 100, page: 1 }),
       ]);
 
       let activeHhId = currentHouseholdId;
@@ -394,6 +405,9 @@ export function App() {
           activeHhId = window.localStorage.getItem('homeflow_active_household_id') || '';
         } catch {}
       }
+      const memberNameById = new Map<string, string>();
+      memberNameById.set(currentUser.id, currentUser.name);
+
       if (hhRes.success && Array.isArray(hhRes.data) && hhRes.data.length > 0) {
         const activeHh =
           (activeHhId && hhRes.data.find((h: any) => h.id === activeHhId)) ||
@@ -416,9 +430,12 @@ export function App() {
         if (membersRes.success && Array.isArray(membersRes.data)) {
           const mappedMembers: FamilyMember[] = membersRes.data.map((m: any) => {
             const mRole: RoleType = m.role?.toUpperCase() === 'OWNER' ? 'OWNER' : 'MEMBER';
+            const uid = m.user_id || m.id;
+            const dName = m.display_name || m.name || 'Thành viên';
+            if (uid) memberNameById.set(uid, dName);
             return {
-              id: m.user_id || m.id,
-              name: m.display_name || m.name || 'Thành viên',
+              id: uid,
+              name: dName,
               role: mRole,
               roleLabel: getRoleLabel(mRole),
               avatar: m.avatar_url || DEFAULT_CUTE_AVATAR,
@@ -433,13 +450,20 @@ export function App() {
           try {
             const invRes = await api.households.getInvitations(activeHh.id);
             if (invRes.success && Array.isArray(invRes.data)) {
+              const validStatuses: FamilyInvitation['status'][] = [
+                'pending',
+                'accepted',
+                'rejected',
+                'cancelled',
+                'expired',
+              ];
               const mappedInvs: FamilyInvitation[] = invRes.data
                 .filter((inv: any) => inv.invited_email && String(inv.invited_email).trim() !== '')
                 .map((inv: any) => ({
                   id: inv.id,
                   email: inv.invited_email,
                   role: (inv.role?.toUpperCase() === 'OWNER' ? 'OWNER' : 'MEMBER') as RoleType,
-                  status: inv.status === 'rejected' ? 'rejected' : inv.status === 'accepted' ? 'accepted' : 'pending',
+                  status: validStatuses.includes(inv.status) ? inv.status : 'pending',
                   createdAt: inv.created_at
                     ? new Date(inv.created_at).toLocaleDateString('vi-VN')
                     : new Date().toLocaleDateString('vi-VN'),
@@ -453,6 +477,33 @@ export function App() {
         } else {
           setInvitations([]);
         }
+      }
+
+      // 2. Tải đủ tất cả trang giao dịch (nếu totalPages > 1) để thống kê & sao kê không bị thiếu
+      if (firstTxRes.success && Array.isArray(firstTxRes.data)) {
+        let allRawTx = [...firstTxRes.data];
+        const totalPages = Number(firstTxRes.totalPages || 1);
+        if (totalPages > 1) {
+          const extraPages = await Promise.all(
+            Array.from({ length: totalPages - 1 }, (_, idx) =>
+              api.transactions.list({ limit: 100, page: idx + 2 })
+            )
+          );
+          for (const pageRes of extraPages) {
+            if (pageRes.success && Array.isArray(pageRes.data)) {
+              allRawTx = allRawTx.concat(pageRes.data);
+            }
+          }
+        }
+        const mappedTx = allRawTx.map((transaction) =>
+          mapBackendTransactionToUi(
+            transaction,
+            transaction.user_name ||
+              (transaction.user_id ? memberNameById.get(transaction.user_id) : undefined) ||
+              'Thành viên'
+          )
+        );
+        setTransactions(mappedTx);
       }
 
       // Kiểm tra lời mời qua email đang chờ phản hồi dành cho user hiện tại
@@ -494,14 +545,9 @@ export function App() {
       }
 
       if (accountsRes.success && Array.isArray(accountsRes.data)) {
-        // Lọc bỏ Quỹ chung khỏi danh sách ví tiền, chỉ giữ ví cá nhân
+        // Lọc bỏ Quỹ chung khỏi danh sách ví tiền cá nhân (giữ tất cả ví có household_id = null)
         const personalMappedWallets = accountsRes.data
-          .filter(
-            (acc: any) =>
-              !acc.household_id &&
-              !acc.name?.toLowerCase().includes('quỹ') &&
-              !acc.name?.toLowerCase().includes('quy')
-          )
+          .filter((acc: any) => !acc.household_id)
           .map((acc: any) => mapBackendAccountToWallet(acc, currentUser.name));
 
         setWallets(personalMappedWallets);
@@ -649,6 +695,8 @@ export function App() {
     setBudgetLimits([]);
     setInvitations([]);
     setIncomingInvitations([]);
+    setDismissedUrlInvite(null);
+    setInviteModalError(null);
     shownIncomingIdsRef.current.clear();
     if (
       typeof window === 'undefined' ||
@@ -775,8 +823,9 @@ export function App() {
       name: 'Quỹ gia đình chung',
       type: 'Quỹ chung',
       balance: fundBalance,
+      initialBalance: fundBalance,
+      ownerName: 'Gia đình',
       active: true,
-      owner: 'Gia đình',
     };
     const transferPool = [...wallets, virtualFundWallet];
 
@@ -1011,7 +1060,7 @@ export function App() {
     }
   };
 
-  // 7. THÊM KHOẢN CHI TIÊU (Lưu vào MongoDB Atlas)
+  // 7. THÊM KHOẢN CHI TIÊU (Hỗ trợ cả ví cá nhân và Quỹ gia đình chung)
   const handleAddExpense = async (data: {
     title: string;
     amount: number;
@@ -1020,7 +1069,20 @@ export function App() {
     sourceWalletId?: string;
     dateTime?: string;
   }) => {
-    const targetWallet = wallets.find((w) => w.id === data.sourceWalletId) || wallets[0];
+    const virtualFundWallet: Wallet | null = fundAccountId
+      ? {
+          id: fundAccountId,
+          name: 'Quỹ gia đình chung',
+          type: 'Quỹ chung',
+          balance: fundBalance,
+          initialBalance: fundBalance,
+          ownerName: 'Gia đình',
+          active: true,
+        }
+      : null;
+
+    const pool = virtualFundWallet ? [...wallets, virtualFundWallet] : wallets;
+    const targetWallet = pool.find((w) => w.id === data.sourceWalletId) || wallets[0] || virtualFundWallet;
     if (!targetWallet) {
       showToastMessage('Vui lòng tạo hoặc chọn ví tiền trước khi chi tiêu.');
       return;
@@ -1030,6 +1092,8 @@ export function App() {
       showToastMessage(`⚠️ Không đủ tiền thực hiện yêu cầu! Số dư ví "${targetWallet.name}" chỉ còn ${targetWallet.balance.toLocaleString('vi-VN')} đ.`);
       return;
     }
+
+    const isFundTarget = Boolean(fundAccountId && targetWallet.id === fundAccountId);
 
     try {
       const res = await api.transactions.create({
@@ -1041,28 +1105,32 @@ export function App() {
       });
 
       if (res.success && res.data) {
-        const newTx = mapBackendTransactionToUi(res.data);
+        const newTx = mapBackendTransactionToUi(res.data, currentUser?.name || 'Tôi');
         newTx.category = data.category;
-        newTx.user = data.user;
+        newTx.user = res.data.user_name || currentUser?.name || data.user || 'Tôi';
         newTx.sourceWalletName = targetWallet.name;
         setTransactions((prev) => [newTx, ...prev]);
 
         const newBalance = res.balance !== undefined ? res.balance : targetWallet.balance - data.amount;
-        setWallets((prev) =>
-          prev.map((w) => (w.id === targetWallet.id ? { ...w, balance: newBalance } : w))
-        );
-
-        showToastMessage(`✅ Đã lưu chi tiêu -${data.amount.toLocaleString('vi-VN')} đ lên MongoDB Atlas!`);
+        if (isFundTarget) {
+          setFamilyFundBalance(newBalance);
+        } else {
+          setWallets((prev) =>
+            prev.map((w) => (w.id === targetWallet.id ? { ...w, balance: newBalance } : w))
+          );
+        }
+        await fetchBackendData(true);
+        showToastMessage(`✅ Đã lưu chi tiêu -${data.amount.toLocaleString('vi-VN')} đ!`);
       } else {
         showToastMessage(`⚠️ Lỗi: ${res.message || 'Không thể tạo chi tiêu'}`);
       }
     } catch (err: any) {
-      console.warn('Lỗi lưu giao dịch MongoDB:', err);
-      showToastMessage(`⚠️ Lỗi lưu MongoDB: ${err.message || 'Không thể tạo giao dịch'}`);
+      console.warn('Lỗi lưu giao dịch:', err);
+      showToastMessage(`⚠️ Lỗi lưu giao dịch: ${err.message || 'Không thể tạo giao dịch'}`);
     }
   };
 
-  // 8. THÊM KHOẢN THU NHẬP (Lưu vào MongoDB Atlas)
+  // 8. THÊM KHOẢN THU NHẬP (Hỗ trợ cả ví cá nhân và Quỹ gia đình chung)
   const handleAddIncome = async (data: {
     title: string;
     amount: number;
@@ -1071,14 +1139,27 @@ export function App() {
     destinationWalletId?: string;
     dateTime?: string;
   }) => {
-    const targetWallet =
-      wallets.find((w) => w.id === data.destinationWalletId) ||
-      wallets[0];
+    const virtualFundWallet: Wallet | null = fundAccountId
+      ? {
+          id: fundAccountId,
+          name: 'Quỹ gia đình chung',
+          type: 'Quỹ chung',
+          balance: fundBalance,
+          initialBalance: fundBalance,
+          ownerName: 'Gia đình',
+          active: true,
+        }
+      : null;
+
+    const pool = virtualFundWallet ? [...wallets, virtualFundWallet] : wallets;
+    const targetWallet = pool.find((w) => w.id === data.destinationWalletId) || wallets[0] || virtualFundWallet;
 
     if (!targetWallet) {
       showToastMessage('Vui lòng tạo hoặc chọn ví tiền để nhận thu nhập.');
       return;
     }
+
+    const isFundTarget = Boolean(fundAccountId && targetWallet.id === fundAccountId);
 
     try {
       const res = await api.transactions.create({
@@ -1090,44 +1171,31 @@ export function App() {
       });
 
       if (res.success && res.data) {
-        const newTx = mapBackendTransactionToUi(res.data);
+        const newTx = mapBackendTransactionToUi(res.data, currentUser?.name || 'Tôi');
         newTx.category = data.category || 'Thu nhập';
-        newTx.user = data.user || currentUser?.name || 'Tôi';
+        newTx.user = res.data.user_name || currentUser?.name || data.user || 'Tôi';
         newTx.sourceWalletName = targetWallet.name;
         setTransactions((prev) => [newTx, ...prev]);
 
         const newBalance = res.balance !== undefined ? res.balance : targetWallet.balance + data.amount;
-        setWallets((prev) =>
-          prev.map((w) => (w.id === targetWallet.id ? { ...w, balance: newBalance } : w))
-        );
-
-        showToastMessage(`✅ Đã lưu khoản thu +${data.amount.toLocaleString('vi-VN')} đ lên MongoDB Atlas!`);
+        if (isFundTarget) {
+          setFamilyFundBalance(newBalance);
+        } else {
+          setWallets((prev) =>
+            prev.map((w) => (w.id === targetWallet.id ? { ...w, balance: newBalance } : w))
+          );
+        }
+        await fetchBackendData(true);
+        showToastMessage(`✅ Đã lưu khoản thu +${data.amount.toLocaleString('vi-VN')} đ!`);
         return;
       } else {
         showToastMessage(`⚠️ Lỗi: ${res.message || 'Không thể tạo thu nhập'}`);
+        return;
       }
     } catch (err: any) {
-      console.warn('Lỗi lưu thu nhập MongoDB, lưu local:', err);
+      console.warn('Lỗi lưu thu nhập:', err);
+      showToastMessage(`⚠️ Lỗi lưu thu nhập: ${err.message || 'Không thể tạo giao dịch'}`);
     }
-
-    // Local fallback
-    const newTx: Transaction = {
-      id: `tx-${Date.now()}`,
-      title: data.title || 'Khoản thu nhập',
-      user: data.user || currentUser?.name || 'Tôi',
-      time: 'Vừa xong',
-      amount: data.amount,
-      type: 'income',
-      category: data.category || 'Thu nhập',
-      iconType: 'salary',
-      sourceWalletId: targetWallet.id,
-      sourceWalletName: targetWallet.name,
-    };
-    setTransactions((prev) => [newTx, ...prev]);
-    setWallets((prev) =>
-      prev.map((w) => (w.id === targetWallet.id ? { ...w, balance: w.balance + data.amount } : w))
-    );
-    showToastMessage(`✅ Đã thêm khoản thu +${data.amount.toLocaleString('vi-VN')} đ vào ví "${targetWallet.name}"!`);
   };
 
   // 9. XÓA GIAO DỊCH (Xóa khỏi MongoDB Atlas và cập nhật lại số dư ví)
@@ -1169,12 +1237,16 @@ export function App() {
     email: string,
     role: RoleType
   ): Promise<{ success: boolean; message?: string }> => {
+    if (isSendingInviteRef.current) {
+      return { success: false, message: 'Đang xử lý yêu cầu gửi lời mời trước đó.' };
+    }
     if (userRole !== 'OWNER') {
       const msg = 'Chỉ Chủ hộ gia đình mới có quyền gửi lời mời.';
       showToastMessage(`⚠️ ${msg}`);
       return { success: false, message: msg };
     }
 
+    isSendingInviteRef.current = true;
     try {
       const res = await api.households.inviteMember(currentHouseholdId || 'default-household', {
         invited_email: email.trim().toLowerCase(),
@@ -1193,7 +1265,7 @@ export function App() {
           invitedBy: currentUser?.name || 'Chủ hộ',
         };
         setInvitations((prev) => [newInv, ...prev.filter((inv) => inv.id !== newInv.id)]);
-        showToastMessage(`Đã gửi lời mời tới ${email.trim().toLowerCase()}`);
+        showToastMessage(`Đã gửi lời mời trong ứng dụng tới ${email.trim().toLowerCase()}`);
         return { success: true };
       }
 
@@ -1204,45 +1276,92 @@ export function App() {
       const msg = err?.message || 'Không thể gửi lời mời.';
       showToastMessage(`⚠️ ${msg}`);
       return { success: false, message: msg };
+    } finally {
+      isSendingInviteRef.current = false;
     }
   };
 
-  const handleCancelInvitation = async (id: string) => {
-    if (userRole !== 'OWNER') return;
+  const handleCancelInvitation = async (
+    id: string
+  ): Promise<{ success: boolean; message?: string }> => {
+    if (userRole !== 'OWNER') {
+      return { success: false, message: 'Chỉ Chủ hộ mới có quyền thu hồi lời mời.' };
+    }
+    if (cancellingIdsRef.current.has(id)) {
+      return { success: false, message: 'Đang thu hồi lời mời này.' };
+    }
+    cancellingIdsRef.current.add(id);
     try {
-      await api.households.cancelInvitation(currentHouseholdId || 'default-household', id);
-      setInvitations((prev) => prev.filter((inv) => inv.id !== id));
-      showToastMessage('Đã hủy lời mời.');
+      const res = await api.households.cancelInvitation(currentHouseholdId || 'default-household', id);
+      if (res.success) {
+        setInvitations((prev) =>
+          prev.map((inv) => (inv.id === id ? { ...inv, status: 'cancelled' } : inv))
+        );
+        showToastMessage('Đã thu hồi lời mời.');
+        return { success: true };
+      }
+      const msg = res.message || 'Không thể thu hồi lời mời.';
+      showToastMessage(`⚠️ ${msg}`);
+      return { success: false, message: msg };
     } catch (err: any) {
-      showToastMessage(`⚠️ ${err?.message || 'Không thể hủy lời mời.'}`);
+      const msg = err?.message || 'Không thể thu hồi lời mời.';
+      showToastMessage(`⚠️ ${msg}`);
+      return { success: false, message: msg };
+    } finally {
+      cancellingIdsRef.current.delete(id);
     }
   };
 
-  // 10. XÁC NHẬN HOẶC TỪ CHỐI LỜI MỜI GIA NHẬP GIA ĐÌNH QUA LINK / EMAIL
+  // 10. ĐÓNG, XÁC NHẬN HOẶC TỪ CHỐI LỜI MỜI GIA NHẬP GIA ĐÌNH QUA LINK / QR / MÃ MỜI / EMAIL
+  const handleCloseConfirmInvite = () => {
+    if (isAcceptingRef.current || isRejectingRef.current) return;
+    if (pendingInvitation && !pendingInvitation.invited_email && pendingInvitation.token) {
+      // Giữ lại lời mời qua link/QR khi người dùng chỉ bấm đóng hộp thoại (chưa đồng ý / từ chối)
+      setDismissedUrlInvite(pendingInvitation);
+    }
+    setInviteModalError(null);
+    setPendingInvitation(null);
+  };
+
+  const handleNextIncomingInvitation = () => {
+    if (!pendingInvitation || incomingInvitations.length <= 1) return;
+    const currentIdx = incomingInvitations.findIndex(
+      (inv) =>
+        (inv.invitation_id && inv.invitation_id === pendingInvitation.invitation_id) ||
+        inv.household_id === pendingInvitation.household_id
+    );
+    const nextIdx = currentIdx >= 0 ? (currentIdx + 1) % incomingInvitations.length : 0;
+    setInviteModalError(null);
+    setPendingInvitation(incomingInvitations[nextIdx]);
+  };
+
   const handleConfirmJoinHousehold = async () => {
-    if (!pendingInvitation) return;
+    if (!pendingInvitation || isAcceptingRef.current || isRejectingRef.current) return;
 
     if (!currentUser) {
       showToastMessage('Vui lòng đăng nhập để hoàn tất việc tham gia gia đình.');
       return;
     }
 
+    isAcceptingRef.current = true;
     setIsAcceptingInvite(true);
+    setInviteModalError(null);
+    const targetInvite = pendingInvitation;
     try {
-      const acceptPayload = pendingInvitation.token
-        ? { token: pendingInvitation.token }
-        : { invitation_id: pendingInvitation.invitation_id };
+      const acceptPayload = targetInvite.token
+        ? { token: targetInvite.token }
+        : { invitation_id: targetInvite.invitation_id };
       const res = await api.households.acceptInvitation(acceptPayload);
       if (res.success) {
-        showToastMessage(`🎉 Bạn đã tham gia gia đình "${pendingInvitation.household_name}" thành công!`);
+        showToastMessage(`🎉 Bạn đã tham gia gia đình "${targetInvite.household_name}" thành công!`);
         clearPendingInviteFromStorage();
-        setIncomingInvitations((prev) =>
-          prev.filter(
-            (inv) =>
-              inv.invitation_id !== pendingInvitation.invitation_id &&
-              inv.household_id !== pendingInvitation.household_id
-          )
+        setDismissedUrlInvite(null);
+        const remaining = incomingInvitations.filter(
+          (inv) =>
+            inv.invitation_id !== targetInvite.invitation_id &&
+            inv.household_id !== targetInvite.household_id
         );
+        setIncomingInvitations(remaining);
         if (res.household_id) {
           setCurrentHouseholdId(res.household_id);
           if (typeof window !== 'undefined' && window.localStorage) {
@@ -1254,21 +1373,39 @@ export function App() {
         setPendingInvitation(null);
         await fetchBackendData(true);
       } else {
-        showToastMessage(`⚠️ ${res.message || 'Không thể chấp nhận lời mời'}`);
+        const msg = res.message || 'Không thể chấp nhận lời mời.';
+        setInviteModalError(msg);
+        showToastMessage(`⚠️ ${msg}`);
       }
     } catch (err: any) {
-      showToastMessage(`⚠️ Lỗi: ${err.message || 'Không thể chấp nhận lời mời'}`);
-      clearPendingInviteFromStorage();
-      setPendingInvitation(null);
+      const msg = err?.message || 'Không thể chấp nhận lời mời.';
+      setInviteModalError(msg);
+      showToastMessage(`⚠️ Lỗi: ${msg}`);
+
+      // Chỉ xóa token khi lời mời chắc chắn hết hạn / bị thu hồi / không hợp lệ / đã dùng (400/404/409/410)
+      if (isTerminalInviteError(err)) {
+        clearPendingInviteFromStorage();
+        setDismissedUrlInvite(null);
+        setIncomingInvitations((prev) =>
+          prev.filter((inv) => inv.invitation_id !== targetInvite.invitation_id)
+        );
+        setPendingInvitation(null);
+      }
+      // Lỗi mạng (status=0) / 5xx / 403 sai tài khoản: giữ nguyên lời mời & token để thử lại
     } finally {
+      isAcceptingRef.current = false;
       setIsAcceptingInvite(false);
     }
   };
 
   const handleJoinByCode = async (codeOrLink: string): Promise<boolean> => {
+    if (isAcceptingRef.current) return false;
+    isAcceptingRef.current = true;
     try {
       const res = await api.households.acceptInvitation(codeOrLink);
       if (res.success) {
+        clearPendingInviteFromStorage();
+        setDismissedUrlInvite(null);
         if (res.household_id) {
           setCurrentHouseholdId(res.household_id);
           if (typeof window !== 'undefined' && window.localStorage) {
@@ -1286,33 +1423,77 @@ export function App() {
     } catch (err: any) {
       showToastMessage(`⚠️ ${err?.message || 'Mã mời không hợp lệ hoặc đã hết hạn'}`);
       return false;
+    } finally {
+      isAcceptingRef.current = false;
     }
   };
 
   const handleRejectInvitation = async () => {
+    if (!pendingInvitation || isAcceptingRef.current || isRejectingRef.current) return;
     const targetInvite = pendingInvitation;
-    if (
-      targetInvite &&
-      currentUser &&
-      targetInvite.invited_email &&
-      (targetInvite.invitation_id || targetInvite.token)
-    ) {
+
+    // Lời mời gửi qua email (hoặc có invitation_id + invited_email) bắt buộc phải gọi API reject
+    if (targetInvite.invited_email && (targetInvite.invitation_id || targetInvite.token)) {
+      if (!currentUser) {
+        const msg = 'Vui lòng đăng nhập đúng tài khoản email được mời để từ chối lời mời.';
+        setInviteModalError(msg);
+        showToastMessage(`⚠️ ${msg}`);
+        return;
+      }
+
+      isRejectingRef.current = true;
+      setIsAcceptingInvite(true);
+      setInviteModalError(null);
       try {
-        await api.households.rejectInvitation(
+        const res = await api.households.rejectInvitation(
           targetInvite.invitation_id
             ? { invitation_id: targetInvite.invitation_id }
             : { token: targetInvite.token }
         );
-        setIncomingInvitations((prev) =>
-          prev.filter((inv) => inv.invitation_id !== targetInvite.invitation_id)
+        if (!res.success) {
+          const msg = res.message || 'Không thể từ chối lời mời.';
+          setInviteModalError(msg);
+          showToastMessage(`⚠️ ${msg}`);
+          return;
+        }
+
+        clearPendingInviteFromStorage();
+        setDismissedUrlInvite(null);
+        const remaining = incomingInvitations.filter(
+          (inv) => inv.invitation_id !== targetInvite.invitation_id
         );
+        setIncomingInvitations(remaining);
+        setPendingInvitation(null);
+        showToastMessage('Đã từ chối lời mời gia nhập gia đình.');
+        await fetchBackendData(true);
       } catch (err: any) {
-        console.warn('Lỗi từ chối lời mời:', err);
+        const msg = err?.message || 'Không thể từ chối lời mời. Vui lòng thử lại.';
+        if (isTerminalInviteError(err)) {
+          clearPendingInviteFromStorage();
+          setDismissedUrlInvite(null);
+          setIncomingInvitations((prev) =>
+            prev.filter((inv) => inv.invitation_id !== targetInvite.invitation_id)
+          );
+          setPendingInvitation(null);
+          showToastMessage(`⚠️ ${msg}`);
+        } else {
+          // Lỗi mạng / 5xx / 403 -> giữ nguyên lời mời trong danh sách thông báo để thử lại
+          setInviteModalError(msg);
+          showToastMessage(`⚠️ ${msg}`);
+        }
+      } finally {
+        isRejectingRef.current = false;
+        setIsAcceptingInvite(false);
       }
+      return;
     }
+
+    // Lời mời qua liên kết/QR không gắn email cá nhân -> bỏ qua trên thiết bị này & xóa token local
     clearPendingInviteFromStorage();
+    setDismissedUrlInvite(null);
+    setInviteModalError(null);
     setPendingInvitation(null);
-    showToastMessage('Đã từ chối lời mời gia nhập gia đình.');
+    showToastMessage('Đã từ chối lời mời qua liên kết.');
   };
 
   const handleToggleTask = async (id: string) => {
@@ -1753,14 +1934,30 @@ export function App() {
                 ? 'Thống Kê'
                 : 'Gia Đình'
             }
-            unreadCount={incomingInvitations.length}
+            unreadCount={
+              incomingInvitations.length +
+              (dismissedUrlInvite && !incomingInvitations.some((i) => i.household_id === dismissedUrlInvite.household_id) ? 1 : 0)
+            }
             onLogoClick={() => setShowSplash(true)}
-            onOpenNotifications={() => {
+            onOpenNotifications={async () => {
+              setInviteModalError(null);
               if (incomingInvitations.length > 0) {
                 setPendingInvitation(incomingInvitations[0]);
-              } else {
-                showToastMessage('Bạn không có thông báo mới!');
+                return;
               }
+              if (dismissedUrlInvite) {
+                setPendingInvitation(dismissedUrlInvite);
+                return;
+              }
+              const storedToken =
+                typeof window !== 'undefined' && window.localStorage
+                  ? window.localStorage.getItem('homeflow_pending_invite_token')
+                  : null;
+              if (storedToken) {
+                const reloaded = await loadInviteFromToken(storedToken, true);
+                if (reloaded) return;
+              }
+              showToastMessage('Bạn không có thông báo mới!');
             }}
             onLogout={handleLogout}
             onOpenFamily={() => setActiveTab('family')}
@@ -1849,8 +2046,20 @@ export function App() {
         visible={!!pendingInvitation}
         loading={isAcceptingInvite}
         invitationInfo={pendingInvitation}
+        pendingCount={incomingInvitations.length}
+        currentIndex={Math.max(
+          0,
+          incomingInvitations.findIndex(
+            (inv) =>
+              (inv.invitation_id && inv.invitation_id === pendingInvitation?.invitation_id) ||
+              inv.household_id === pendingInvitation?.household_id
+          )
+        )}
+        errorMsg={inviteModalError}
+        onClose={handleCloseConfirmInvite}
         onConfirm={handleConfirmJoinHousehold}
         onReject={handleRejectInvitation}
+        onNextInvite={handleNextIncomingInvitation}
       />
 
       {toast && (

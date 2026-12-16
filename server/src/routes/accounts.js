@@ -71,66 +71,10 @@ router.get('/', requireAuth, async (req, res, next) => {
 
     const allowedHouseholdIds = userMemberships.map((m) => m.household_id);
 
-    // 2. Đảm bảo và Hợp nhất chỉ có DUY NHẤT 1 ví "Quỹ gia đình chung" trong phạm vi từng gia đình
+    // 2. Đảm bảo mỗi gia đình có ít nhất 1 ví "Quỹ gia đình chung" (không tự ý hợp nhất hay xóa ví hợp lệ)
     for (const hhId of allowedHouseholdIds) {
-      const fundAccounts = await Account.find({
-        $or: [
-          { household_id: hhId },
-          { household_id: null, owner_user_id: req.user.id, name: /quỹ|quy/i },
-        ],
-      }).sort({ created_at: 1 });
-
-      if (fundAccounts.length > 1) {
-        // Giữ lại 1 ví chính thức (ưu tiên ví chưa bị ẩn hoặc ví cũ nhất có giao dịch)
-        const mainFund = fundAccounts.find((a) => a.household_id === hhId && !a.is_archived) ||
-          fundAccounts.find((a) => a.household_id === hhId) ||
-          fundAccounts[0];
-        mainFund.household_id = hhId;
-        mainFund.owner_user_id = null;
-        mainFund.name = 'Quỹ gia đình chung';
-        mainFund.type = 'bank';
-        mainFund.is_archived = false;
-        await mainFund.save();
-
-        // Chuyển toàn bộ giao dịch từ các ví trùng lặp về ví chính, rồi xóa các ví thừa
-        let extraInitial = 0;
-        for (const dup of fundAccounts) {
-          if (dup.id !== mainFund.id) {
-            extraInitial += Number(dup.initial_balance) || 0;
-            await Transaction.updateMany(
-              { account_id: dup.id },
-              { $set: { account_id: mainFund.id, household_id: hhId } }
-            );
-            await Account.deleteOne({ id: dup.id });
-          }
-        }
-        if (extraInitial !== 0) {
-          mainFund.initial_balance = (Number(mainFund.initial_balance) || 0) + extraInitial;
-          await mainFund.save();
-        }
-      } else if (fundAccounts.length === 1) {
-        const mainFund = fundAccounts[0];
-        let needSave = false;
-        if (mainFund.household_id !== hhId) {
-          mainFund.household_id = hhId;
-          needSave = true;
-        }
-        if (mainFund.owner_user_id) {
-          mainFund.owner_user_id = null;
-          needSave = true;
-        }
-        if (mainFund.name !== 'Quỹ gia đình chung') {
-          mainFund.name = 'Quỹ gia đình chung';
-          needSave = true;
-        }
-        if (mainFund.is_archived) {
-          mainFund.is_archived = false;
-          needSave = true;
-        }
-        if (needSave) {
-          await mainFund.save();
-        }
-      } else {
+      const existingFund = await Account.exists({ household_id: hhId });
+      if (!existingFund) {
         await Account.create({
           name: 'Quỹ gia đình chung',
           type: 'bank',

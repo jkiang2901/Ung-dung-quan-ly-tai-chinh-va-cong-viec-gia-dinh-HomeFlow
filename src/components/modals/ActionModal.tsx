@@ -76,17 +76,18 @@ export const ActionModal: React.FC<ActionModalProps> = ({
     const hasFund = activeWallets.some(
       (w) => w.type === 'Quỹ chung' || w.id === 'w-fund' || (fundWalletId && w.id === fundWalletId)
     );
-    if (hasFund || fundBalance === undefined) return activeWallets;
+    if (hasFund || (fundBalance === undefined && !fundWalletId)) return activeWallets;
     return [
+      ...activeWallets,
       {
         id: fundWalletId || 'w-fund',
         name: 'Quỹ gia đình chung',
         type: 'Quỹ chung',
-        balance: fundBalance,
+        balance: fundBalance ?? 0,
+        initialBalance: fundBalance ?? 0,
+        ownerName: 'Gia đình',
         active: true,
-        owner: 'Gia đình',
       },
-      ...activeWallets,
     ];
   }, [activeWallets, fundBalance, fundWalletId]);
   const [amount, setAmount] = useState<string>('');
@@ -122,12 +123,12 @@ export const ActionModal: React.FC<ActionModalProps> = ({
   // Khởi tạo ví mặc định khi mở modal hoặc đổi loại thao tác
   useEffect(() => {
     if (!type) return;
-    const pool = type === 'transfer' ? transferWallets : activeWallets;
+    const pool = transferWallets;
     if (pool.length > 0) {
       const preferredFrom =
         defaultWalletId && pool.some((w) => w.id === defaultWalletId)
           ? defaultWalletId
-          : (pool.find((w) => !w.id.startsWith('w-'))?.id || pool[0].id);
+          : (pool.find((w) => w.type !== 'Quỹ chung' && !w.id.startsWith('w-'))?.id || pool[0].id);
 
       setFromWalletId((prev) => (pool.some((w) => w.id === prev) ? prev : preferredFrom));
 
@@ -344,6 +345,10 @@ export const ActionModal: React.FC<ActionModalProps> = ({
       setQrError(null);
       setQrExpenseMode(false);
       setScanned(false);
+      setErrorMsg(null);
+      setAmount('');
+      setTitle('');
+      setNote('');
     }
   }, [type]);
 
@@ -379,7 +384,7 @@ export const ActionModal: React.FC<ActionModalProps> = ({
       onClose();
     } else if (type === 'expense' || type === 'quick_add' || (type === 'qr' && qrExpenseMode)) {
       if (transactionSubtype !== 'income') {
-        const sourceW = activeWallets.find((w) => w.id === fromWalletId);
+        const sourceW = transferWallets.find((w) => w.id === fromWalletId);
         if (!sourceW) {
           setErrorMsg('Không tìm thấy ví nguồn hợp lệ hoặc chưa có tiền để thực hiện yêu cầu.');
           return;
@@ -541,8 +546,8 @@ export const ActionModal: React.FC<ActionModalProps> = ({
                 {type === 'qr' && !qrExpenseMode ? (
                   <View style={styles.qrContainer}>
                     {Boolean(qrError) && (
-                      <View style={[styles.errorBanner, { width: '100%', marginBottom: 12 }]}>
-                        <Text style={styles.errorText}>⚠️ {qrError}</Text>
+                      <View style={[styles.errorBoxAlert, { width: '100%', marginBottom: 12 }]}>
+                        <Text style={styles.errorTextAlert}>⚠️ {qrError}</Text>
                       </View>
                     )}
 
@@ -711,7 +716,7 @@ export const ActionModal: React.FC<ActionModalProps> = ({
                         } else if (type === 'transfer') {
                           sourceWallet = transferWallets.find((w) => w.id === fromWalletId);
                         } else if ((type === 'expense' || type === 'quick_add') && transactionSubtype !== 'income') {
-                          sourceWallet = activeWallets.find((w) => w.id === fromWalletId);
+                          sourceWallet = transferWallets.find((w) => w.id === fromWalletId);
                         }
 
                         if (!sourceWallet) return null;
@@ -766,7 +771,7 @@ export const ActionModal: React.FC<ActionModalProps> = ({
                             : 'Nguồn tiền chi tiêu (Từ ví) (*)'}
                         </Text>
                         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-                          {activeWallets.map((w) => (
+                          {transferWallets.map((w) => (
                             <TouchableOpacity
                               key={`expense-${w.id}`}
                               onPress={() => setFromWalletId(w.id)}

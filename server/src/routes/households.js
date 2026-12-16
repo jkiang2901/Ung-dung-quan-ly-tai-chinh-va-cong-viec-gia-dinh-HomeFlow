@@ -629,7 +629,7 @@ router.get('/:id/invitations', requireAuth, async (req, res, next) => {
 
     const invitations = await HouseholdInvitation.find({
       household_id: householdId,
-      status: { $in: ['pending', 'rejected'] },
+      status: { $in: ['pending', 'accepted', 'rejected', 'cancelled', 'expired'] },
     }).sort({ created_at: -1 });
 
     const now = new Date();
@@ -638,7 +638,6 @@ router.get('/:id/invitations', requireAuth, async (req, res, next) => {
       if (inv.status === 'pending' && inv.expires_at < now) {
         inv.status = 'expired';
         await inv.save();
-        continue;
       }
       visible.push(inv);
     }
