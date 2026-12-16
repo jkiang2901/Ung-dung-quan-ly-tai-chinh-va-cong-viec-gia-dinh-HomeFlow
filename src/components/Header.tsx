@@ -42,7 +42,6 @@ export const Header: React.FC<HeaderProps> = ({
         </View>
         <View>
           <Text style={[styles.brandTitle, { color: colors.primary }]}>HomeFlow</Text>
-          <Text style={styles.brandSubtitle}>{subtitle}</Text>
         </View>
       </TouchableOpacity>
 

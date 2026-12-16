@@ -161,10 +161,10 @@ export const WalletTab: React.FC<WalletTabProps> = ({
       <View style={styles.subTabBar}>
         <TouchableOpacity
           onPress={() => setSubTab('wallets')}
-          style={[styles.subTabBtn, subTab === 'wallets' && { backgroundColor: colors.primary }]}
+          style={[styles.subTabBtn, { flex: 1.25 }, subTab === 'wallets' && { backgroundColor: colors.primary }]}
         >
           <PiggyBank size={14} color={subTab === 'wallets' ? '#FFFFFF' : '#64748B'} />
-          <Text style={[styles.subTabText, subTab === 'wallets' && styles.subTabTextActive]}>
+          <Text style={[styles.subTabText, subTab === 'wallets' && styles.subTabTextActive]} numberOfLines={1}>
             Ví & Quỹ chung
           </Text>
         </TouchableOpacity>
@@ -174,17 +174,17 @@ export const WalletTab: React.FC<WalletTabProps> = ({
           style={[styles.subTabBtn, subTab === 'plans' && { backgroundColor: colors.primary }]}
         >
           <CalendarClock size={14} color={subTab === 'plans' ? '#FFFFFF' : '#64748B'} />
-          <Text style={[styles.subTabText, subTab === 'plans' && styles.subTabTextActive]}>
+          <Text style={[styles.subTabText, subTab === 'plans' && styles.subTabTextActive]} numberOfLines={1}>
             Kế hoạch chi
           </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
           onPress={() => setSubTab('statistics')}
-          style={[styles.subTabBtn, subTab === 'statistics' && { backgroundColor: colors.primary }]}
+          style={[styles.subTabBtn, { flex: 0.9 }, subTab === 'statistics' && { backgroundColor: colors.primary }]}
         >
           <BarChart3 size={14} color={subTab === 'statistics' ? '#FFFFFF' : '#64748B'} />
-          <Text style={[styles.subTabText, subTab === 'statistics' && styles.subTabTextActive]}>
+          <Text style={[styles.subTabText, subTab === 'statistics' && styles.subTabTextActive]} numberOfLines={1}>
             Thống kê
           </Text>
         </TouchableOpacity>
@@ -502,16 +502,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
+    gap: 4,
     paddingVertical: 9,
-    paddingHorizontal: 8,
+    paddingHorizontal: 6,
     borderRadius: 14,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2E8F0',
   },
   subTabText: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '700',
     color: '#64748B',
   },
