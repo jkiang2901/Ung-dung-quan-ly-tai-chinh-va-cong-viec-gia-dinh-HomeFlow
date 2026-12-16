@@ -60,10 +60,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess, inviteIn
   const [regName, setRegName] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regPhone, setRegPhone] = useState('');
-  const [regRole, setRegRole] = useState(
-    inviteInfo?.role_label && ['Chủ Hộ Gia Đình', 'Thành Viên Gia Đình'].includes(inviteInfo.role_label)
-      ? inviteInfo.role_label
-      : 'Chủ Hộ Gia Đình'
+  const [regRole, setRegRole] = useState<RoleType>(
+    inviteInfo?.role_label?.includes('Thành Viên') ? 'MEMBER' : 'OWNER'
   );
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
@@ -156,10 +154,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess, inviteIn
 
     setLoading(true);
     try {
-      const role: RoleType = regRole.includes('Chủ Hộ') || regRole.includes('Bố')
-        ? 'OWNER'
-        : 'MEMBER';
-
+      const role: RoleType = regRole;
       const res = await api.auth.register({
         email: regEmail.trim(),
         password: regPassword,
@@ -229,7 +224,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess, inviteIn
     }, 1200);
   };
 
-  const roles = ['Chủ Hộ Gia Đình', 'Thành Viên Gia Đình'];
+  const roles: RoleType[] = ['OWNER', 'MEMBER'];
 
   return (
     <KeyboardAvoidingView
@@ -443,14 +438,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess, inviteIn
               <View style={styles.fieldGroup}>
                 <Text style={styles.inputLabel}>Vai trò trong gia đình</Text>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.roleScrollView}>
-                  {roles.map((r) => (
+                  {roles.map((role) => (
                     <TouchableOpacity
-                      key={r}
-                      onPress={() => setRegRole(r)}
-                      style={[styles.roleChip, regRole === r && styles.roleChipActive]}
+                      key={role}
+                      onPress={() => setRegRole(role)}
+                      style={[styles.roleChip, regRole === role && styles.roleChipActive]}
                     >
-                      <Text style={[styles.roleChipText, regRole === r && styles.roleChipTextActive]}>
-                        {r}
+                      <Text style={[styles.roleChipText, regRole === role && styles.roleChipTextActive]}>
+                        {getRoleLabel(role)}
                       </Text>
                     </TouchableOpacity>
                   ))}

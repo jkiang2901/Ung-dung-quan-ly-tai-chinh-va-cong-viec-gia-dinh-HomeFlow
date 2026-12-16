@@ -23,9 +23,19 @@ router.post('/register', async (req, res, next) => {
   try {
     const { email, password, display_name, avatar_url, timezone, phone, role } = req.body;
     const allowedRoles = ['owner', 'admin', 'member', 'viewer'];
-    const normalizedRole = typeof role === 'string' && allowedRoles.includes(role.toLowerCase())
-      ? role.toLowerCase()
-      : 'owner';
+    const normalizedRole =
+      role === undefined
+        ? 'owner'
+        : typeof role === 'string' && allowedRoles.includes(role.toLowerCase())
+          ? role.toLowerCase()
+          : null;
+
+    if (!normalizedRole) {
+      return res.status(400).json({
+        success: false,
+        message: 'Vai trò không hợp lệ.',
+      });
+    }
 
     if (!email || !password || !display_name) {
       return res.status(400).json({

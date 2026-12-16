@@ -181,9 +181,15 @@ const styles = StyleSheet.create({
     color: '#A7F3D0',
   },
   eyeButton: {
-    padding: 6,
-    borderRadius: 16,
+    padding: 4,
+    borderRadius: 14,
     backgroundColor: 'rgba(255, 255, 255, 0.15)',
+  },
+  balanceLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    marginBottom: 4,
   },
   balanceContainer: {
     marginTop: 14,
@@ -194,7 +200,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#D1FAE5',
     fontWeight: '500',
-    marginBottom: 4,
   },
   balanceRow: {
     flexDirection: 'row',

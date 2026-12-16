@@ -309,6 +309,8 @@ export const WalletTab: React.FC<WalletTabProps> = ({
               onPress={() => setShowBalance(!showBalance)}
               style={[styles.eyeButton, { marginLeft: 10 }]}
               activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel={showBalance ? 'Ẩn số dư quỹ gia đình' : 'Hiện số dư quỹ gia đình'}
             >
               {showBalance ? (
                 <Eye size={16} color="#A7F3D0" />
