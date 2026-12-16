@@ -8,6 +8,7 @@
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "test": "node test_runner.js",
+    "test:e2e": "node tests/e2e.test.mjs",
     "sync:sqlite": "node src/scripts/syncMongoToSqlite.js",
     "query:sqlite": "node src/scripts/querySqlite.js"
   },

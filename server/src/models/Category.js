@@ -43,6 +43,10 @@ const categorySchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    monthly_budget: {
+      type: Number,
+      default: null,
+    },
     created_at: {
       type: Date,
       default: Date.now,

@@ -63,6 +63,10 @@ const transactionSchema = new mongoose.Schema(
       ref: 'TransactionTransfer',
       index: true,
     },
+    client_request_id: {
+      type: String,
+      default: null,
+    },
     created_at: {
       type: Date,
       default: Date.now,
@@ -77,6 +81,11 @@ const transactionSchema = new mongoose.Schema(
       },
     },
   }
+);
+
+transactionSchema.index(
+  { user_id: 1, client_request_id: 1 },
+  { unique: true, partialFilterExpression: { client_request_id: { $type: 'string' } } }
 );
 
 export const Transaction = mongoose.model('Transaction', transactionSchema, 'transactions');

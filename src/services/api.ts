@@ -228,17 +228,30 @@ class ApiService {
     }
 
     let response: Response;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller
+      ? setTimeout(() => {
+          controller.abort();
+        }, 15000)
+      : null;
+
     try {
       response = await fetch(`${this.baseUrl}${endpoint}`, {
         ...options,
         headers,
+        signal: options.signal || controller?.signal,
       });
-    } catch {
+    } catch (err: any) {
+      const isTimeout = err?.name === 'AbortError';
       throw new ApiError(
-        'Không thể kết nối tới máy chủ. Vui lòng kiểm tra kết nối mạng và thử lại.',
-        0,
+        isTimeout
+          ? 'Hết thời gian chờ máy chủ (timeout). Đang đối soát lại dữ liệu...'
+          : 'Không thể kết nối tới máy chủ. Vui lòng kiểm tra kết nối mạng và thử lại.',
+        isTimeout ? 408 : 0,
         true
       );
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
     }
 
     let data: any = null;
@@ -386,8 +399,9 @@ class ApiService {
       type: 'income' | 'expense';
       note?: string;
       transaction_date?: string;
+      client_request_id?: string;
     }) =>
-      this.request<{ success: boolean; message: string; data: any; balance: number }>('/transactions', {
+      this.request<{ success: boolean; deduplicated?: boolean; message: string; data: any; balance: number }>('/transactions', {
         method: 'POST',
         body: JSON.stringify(payload),
       }),
@@ -410,9 +424,11 @@ class ApiService {
       fee?: number;
       note?: string;
       transfer_date?: string;
+      client_request_id?: string;
     }) =>
       this.request<{
         success: boolean;
+        deduplicated?: boolean;
         message: string;
         data: any;
         balances: {
@@ -439,6 +455,12 @@ class ApiService {
     create: (payload: { name: string; type: 'income' | 'expense'; icon?: string; color?: string; household_id?: string }) =>
       this.request<{ success: boolean; message: string; data: any }>('/categories', {
         method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+
+    updateBudget: (payload: { category: string; limit: number }) =>
+      this.request<{ success: boolean; message: string; data: any }>('/categories/budget', {
+        method: 'PUT',
         body: JSON.stringify(payload),
       }),
   };
@@ -567,9 +589,10 @@ class ApiService {
         note?: string;
         wallet_id?: string;
         affect_wallet?: boolean;
+        client_request_id?: string;
       }
     ) =>
-      this.request<{ success: boolean; message: string; data: any }>(`/debts/${id}/pay`, {
+      this.request<{ success: boolean; deduplicated?: boolean; message: string; data: any }>(`/debts/${id}/pay`, {
         method: 'POST',
         body: JSON.stringify(payload),
       }),

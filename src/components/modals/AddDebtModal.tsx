@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Modal,
   View,
@@ -26,7 +26,7 @@ interface AddDebtModalProps {
     note?: string;
     walletId?: string;
     affectWallet?: boolean;
-  }) => void;
+  }) => Promise<boolean | void> | boolean | void;
 }
 
 export const AddDebtModal: React.FC<AddDebtModalProps> = ({
@@ -44,6 +44,16 @@ export const AddDebtModal: React.FC<AddDebtModalProps> = ({
   const [walletId, setWalletId] = useState<string>(wallets[0]?.id || '');
   const [affectWallet, setAffectWallet] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const submittingRef = React.useRef<boolean>(false);
+
+  const activeWallets = wallets.filter((w) => w.active);
+
+  useEffect(() => {
+    if (visible && activeWallets.length > 0 && !activeWallets.some((w) => w.id === walletId)) {
+      setWalletId(activeWallets[0].id);
+    }
+  }, [visible, activeWallets, walletId]);
 
   if (!visible) return null;
 
@@ -57,7 +67,8 @@ export const AddDebtModal: React.FC<AddDebtModalProps> = ({
     setAmount(num.toLocaleString('vi-VN'));
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
+    if (submittingRef.current) return;
     setErrorMsg(null);
     const trimmedName = personName.trim();
     if (!trimmedName) {
@@ -71,28 +82,37 @@ export const AddDebtModal: React.FC<AddDebtModalProps> = ({
       return;
     }
 
-    onSubmit({
-      type,
-      personName: trimmedName,
-      phoneNumber: phoneNumber.trim() || undefined,
-      amount: numAmount,
-      dueDate: dueDate.trim() || undefined,
-      note: note.trim() || undefined,
-      walletId: walletId || undefined,
-      affectWallet,
-    });
-
-    // Reset form
-    setPersonName('');
-    setPhoneNumber('');
-    setAmount('');
-    setDueDate('');
-    setNote('');
-    setErrorMsg(null);
-    onClose();
+    submittingRef.current = true;
+    setIsSubmitting(true);
+    try {
+      const ok = await onSubmit({
+        type,
+        personName: trimmedName,
+        phoneNumber: phoneNumber.trim() || undefined,
+        amount: numAmount,
+        dueDate: dueDate.trim() || undefined,
+        note: note.trim() || undefined,
+        walletId: walletId || undefined,
+        affectWallet,
+      });
+      if (ok === false) {
+        setErrorMsg('Không thể lưu khoản công nợ lên máy chủ. Vui lòng thử lại.');
+        return;
+      }
+      setPersonName('');
+      setPhoneNumber('');
+      setAmount('');
+      setDueDate('');
+      setNote('');
+      setErrorMsg(null);
+      onClose();
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Không thể lưu khoản công nợ.');
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+    }
   };
-
-  const activeWallets = wallets.filter((w) => w.active);
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -253,9 +273,10 @@ export const AddDebtModal: React.FC<AddDebtModalProps> = ({
                 </TouchableOpacity>
                 <TouchableOpacity
                   onPress={handleSubmit}
-                  style={[styles.submitBtn, { backgroundColor: type === 'lend' ? '#056839' : '#DC2626' }]}
+                  disabled={isSubmitting}
+                  style={[styles.submitBtn, { backgroundColor: type === 'lend' ? '#056839' : '#DC2626' }, isSubmitting && { opacity: 0.65 }]}
                 >
-                  <Text style={styles.submitBtnText}>Lưu Khoản Nợ</Text>
+                  <Text style={styles.submitBtnText}>{isSubmitting ? 'Đang lưu...' : 'Lưu Khoản Nợ'}</Text>
                 </TouchableOpacity>
               </View>
             </View>

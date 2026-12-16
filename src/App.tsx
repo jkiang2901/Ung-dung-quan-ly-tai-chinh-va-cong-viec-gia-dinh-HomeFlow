@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { View, Text, ScrollView, StyleSheet, SafeAreaView, AppState, RefreshControl } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Header } from './components/Header';
@@ -52,6 +52,13 @@ import type {
 } from './types';
 import { DEFAULT_USER_PREFERENCES, getRoleLabel } from './types';
 import { DEFAULT_CUTE_AVATAR } from './utils/avatars';
+import { INITIAL_BUDGET_LIMITS } from './mockData';
+
+const isReconcilableServerError = (err: unknown): boolean =>
+  err instanceof ApiError && (err.isNetworkError || err.status === 408 || err.status >= 500);
+
+const getInviteKey = (inv: InvitationInfo): string =>
+  inv.invitation_id || (inv.token ? `tok:${inv.token}` : '') || inv.household_id;
 
 export function App() {
   const [showSplash, setShowSplash] = useState<boolean>(true);
@@ -192,8 +199,32 @@ export function App() {
     pendingInvitationRef.current = pendingInvitation;
   }, [pendingInvitation]);
   const [incomingInvitations, setIncomingInvitations] = useState<InvitationInfo[]>([]);
-  const [dismissedUrlInvite, setDismissedUrlInvite] = useState<InvitationInfo | null>(null);
+  const [urlInvitation, setUrlInvitation] = useState<InvitationInfo | null>(null);
   const [inviteModalError, setInviteModalError] = useState<string | null>(null);
+
+  const allPendingInvites = useMemo<InvitationInfo[]>(() => {
+    const merged: InvitationInfo[] = [];
+    for (const inv of incomingInvitations) {
+      const matchedUrl =
+        urlInvitation &&
+        ((inv.invitation_id && urlInvitation.invitation_id && inv.invitation_id === urlInvitation.invitation_id) ||
+          (inv.household_id === urlInvitation.household_id &&
+            Boolean(inv.invited_email) &&
+            inv.invited_email === urlInvitation.invited_email));
+      merged.push(matchedUrl && urlInvitation?.token && !inv.token ? { ...inv, token: urlInvitation.token } : inv);
+    }
+    if (urlInvitation) {
+      const alreadyIncluded = merged.some(
+        (inv) =>
+          (inv.invitation_id && urlInvitation.invitation_id && inv.invitation_id === urlInvitation.invitation_id) ||
+          (urlInvitation.token && inv.token === urlInvitation.token)
+      );
+      if (!alreadyIncluded) {
+        merged.push(urlInvitation);
+      }
+    }
+    return merged;
+  }, [incomingInvitations, urlInvitation]);
   const shownIncomingIdsRef = useRef<Set<string>>(new Set());
   const [isAcceptingInvite, setIsAcceptingInvite] = useState<boolean>(false);
   const isAcceptingRef = useRef<boolean>(false);
@@ -272,15 +303,27 @@ export function App() {
     }, 3200);
   };
 
-  const clearPendingInviteFromStorage = () => {
+  const clearPendingInviteFromStorage = (targetToken?: string) => {
     if (typeof window !== 'undefined') {
-      if (window.history && window.location) {
-        window.history.replaceState({}, document.title, window.location.pathname);
+      if (window.location) {
+        const searchParams = new URLSearchParams(window.location.search);
+        const urlTok = searchParams.get('invite') || searchParams.get('token');
+        if (window.history && (!targetToken || urlTok === targetToken)) {
+          window.history.replaceState({}, document.title, window.location.pathname);
+        }
       }
       if (window.localStorage) {
-        window.localStorage.removeItem('homeflow_pending_invite_token');
+        const storedTok = window.localStorage.getItem('homeflow_pending_invite_token');
+        if (!targetToken || storedTok === targetToken) {
+          window.localStorage.removeItem('homeflow_pending_invite_token');
+        }
       }
     }
+    setUrlInvitation((prev) => {
+      if (!prev) return null;
+      if (!targetToken || prev.token === targetToken) return null;
+      return prev;
+    });
   };
 
   const isTerminalInviteError = (err: unknown): boolean => {
@@ -308,18 +351,16 @@ export function App() {
           expires_at: res.data.expires_at,
         };
         setInviteModalError(null);
-        setDismissedUrlInvite(null);
+        setUrlInvitation(info);
         setPendingInvitation(info);
         return info;
       } else {
-        clearPendingInviteFromStorage();
-        setDismissedUrlInvite(null);
+        clearPendingInviteFromStorage(inviteToken);
       }
     } catch (err: any) {
       console.warn('Lỗi đọc thông tin lời mời:', err);
       if (isTerminalInviteError(err)) {
-        clearPendingInviteFromStorage();
-        setDismissedUrlInvite(null);
+        clearPendingInviteFromStorage(inviteToken);
       }
       if (showErrorToast && err?.message) {
         showToastMessage(`⚠️ ${err.message}`);
@@ -392,12 +433,42 @@ export function App() {
     isFetchingRef.current = true;
 
     try {
-      // 1. Tải song song gia đình, ví tiền và trang giao dịch đầu tiên
-      const [hhRes, accountsRes, firstTxRes] = await Promise.all([
+      // 1. Tải song song gia đình, ví tiền, trang giao dịch đầu tiên và danh mục/hạn mức
+      const [hhRes, accountsRes, firstTxRes, categoriesRes] = await Promise.all([
         api.households.list(),
         api.accounts.list(),
         api.transactions.list({ limit: 100, page: 1 }),
+        api.categories.list().catch(() => ({ success: false, data: [] as any[] })),
       ]);
+
+      if (categoriesRes.success && Array.isArray(categoriesRes.data)) {
+        const budgetByCat = new Map<string, number>();
+        for (const cat of categoriesRes.data) {
+          if (cat.name && typeof cat.monthly_budget === 'number' && cat.monthly_budget > 0) {
+            budgetByCat.set(String(cat.name).trim().toLowerCase(), cat.monthly_budget);
+          }
+        }
+        const mergedBudgets: CategoryBudget[] = INITIAL_BUDGET_LIMITS.map((def) => {
+          const override = budgetByCat.get(def.category.trim().toLowerCase());
+          return override !== undefined ? { ...def, limit: override } : def;
+        });
+        for (const cat of categoriesRes.data) {
+          if (
+            cat.name &&
+            typeof cat.monthly_budget === 'number' &&
+            cat.monthly_budget > 0 &&
+            !mergedBudgets.some((b) => b.category.trim().toLowerCase() === String(cat.name).trim().toLowerCase())
+          ) {
+            mergedBudgets.push({ id: cat.id || `cat-${cat.name}`, category: cat.name, limit: cat.monthly_budget });
+          }
+        }
+        setBudgetLimits(mergedBudgets);
+        if (typeof window !== 'undefined' && window.localStorage) {
+          try {
+            window.localStorage.setItem('homeflow_budget_limits', JSON.stringify(mergedBudgets));
+          } catch {}
+        }
+      }
 
       let activeHhId = currentHouseholdId;
       if (!activeHhId && typeof window !== 'undefined' && window.localStorage) {
@@ -695,7 +766,7 @@ export function App() {
     setBudgetLimits([]);
     setInvitations([]);
     setIncomingInvitations([]);
-    setDismissedUrlInvite(null);
+    setUrlInvitation(null);
     setInviteModalError(null);
     shownIncomingIdsRef.current.clear();
     if (
@@ -716,15 +787,13 @@ export function App() {
     showToastMessage('Đã đăng xuất khỏi tài khoản');
   };
 
-  // 1. CHỨC NĂNG THÊM VÍ (Lưu vào MongoDB Atlas: collection accounts)
+  // 1. CHỨC NĂNG THÊM VÍ (Lưu vào MongoDB / SQLite: bảng accounts)
   const handleAddWallet = async (data: {
     name: string;
     type: WalletType;
     initialBalance: number;
     ownerName: string;
-  }) => {
-    // Thêm ví mới
-
+  }): Promise<boolean> => {
     try {
       const res = await api.accounts.create({
         name: data.name,
@@ -736,110 +805,133 @@ export function App() {
       if (res.success && res.data) {
         const newW = mapBackendAccountToWallet(res.data, data.ownerName);
         setWallets((prev) => [...prev, newW]);
-        showToastMessage(`Đã thêm ví "${data.name}" lên MongoDB Atlas thành công!`);
-        return;
+        await fetchBackendData(true);
+        showToastMessage(`Đã thêm ví "${data.name}" thành công!`);
+        return true;
       }
-    } catch {
-      // Fallback local nếu server chưa bật
+      showToastMessage(`⚠️ ${res.message || 'Không thể tạo ví mới.'}`);
+      return false;
+    } catch (err: any) {
+      if (isReconcilableServerError(err)) {
+        await fetchBackendData(true);
+      }
+      showToastMessage(`⚠️ Lỗi tạo ví: ${err?.message || 'Không thể kết nối máy chủ'}`);
+      return false;
     }
-
-    const newW: Wallet = {
-      id: `w-${Date.now()}`,
-      name: data.name,
-      type: data.type,
-      balance: data.initialBalance,
-      initialBalance: data.initialBalance,
-      ownerName: data.ownerName,
-      active: true,
-      createdAt: new Date().toLocaleDateString('vi-VN'),
-    };
-
-    setWallets((prev) => [...prev, newW]);
-    showToastMessage(`Đã thêm ví mới "${data.name}" thành công!`);
   };
 
-  // 2. CHỨC NĂNG SỬA VÍ (Cập nhật MongoDB Atlas)
+  // 2. CHỨC NĂNG SỬA VÍ
   const handleEditWallet = async (
     id: string,
     data: { name: string; type: WalletType; ownerName: string }
-  ) => {
-    // Sửa ví
-
+  ): Promise<boolean> => {
     try {
-      await api.accounts.update(id, {
+      const res = await api.accounts.update(id, {
         name: data.name,
         type: mapUiWalletTypeToBackend(data.type),
       });
-    } catch {
-      // ignore
+      if (res.success) {
+        setWallets((prev) =>
+          prev.map((w) => (w.id === id ? { ...w, ...data, updatedAt: new Date().toLocaleDateString('vi-VN') } : w))
+        );
+        await fetchBackendData(true);
+        showToastMessage(`Đã cập nhật thông tin ví "${data.name}"`);
+        return true;
+      }
+      showToastMessage(`⚠️ ${res.message || 'Không thể cập nhật ví.'}`);
+      return false;
+    } catch (err: any) {
+      showToastMessage(`⚠️ Lỗi cập nhật ví: ${err?.message || 'Không thể kết nối máy chủ'}`);
+      return false;
     }
-
-    setWallets((prev) =>
-      prev.map((w) => (w.id === id ? { ...w, ...data, updatedAt: new Date().toLocaleDateString('vi-VN') } : w))
-    );
-    showToastMessage(`Đã cập nhật thông tin ví "${data.name}"`);
   };
 
-  // 3. VÔ HIỆU HÓA VÍ (Lưu trữ is_archived: true trong MongoDB)
-  const handleDisableWallet = async (id: string) => {
-
+  // 3. VÔ HIỆU HÓA VÍ (Lưu trữ is_archived: true)
+  const handleDisableWallet = async (id: string): Promise<boolean> => {
     try {
-      await api.accounts.update(id, { is_archived: true });
-    } catch {
-      // ignore
+      const res = await api.accounts.update(id, { is_archived: true });
+      if (res.success) {
+        setWallets((prev) =>
+          prev.map((w) => (w.id === id ? { ...w, active: false } : w))
+        );
+        await fetchBackendData(true);
+        const target = wallets.find((w) => w.id === id);
+        showToastMessage(`Đã vô hiệu hóa ví "${target?.name || ''}"`);
+        return true;
+      }
+      showToastMessage(`⚠️ ${res.message || 'Không thể vô hiệu hóa ví.'}`);
+      return false;
+    } catch (err: any) {
+      showToastMessage(`⚠️ Lỗi vô hiệu hóa ví: ${err?.message || 'Không thể kết nối máy chủ'}`);
+      return false;
     }
-
-    setWallets((prev) =>
-      prev.map((w) => (w.id === id ? { ...w, active: false } : w))
-    );
-    const target = wallets.find((w) => w.id === id);
-    showToastMessage(`Đã vô hiệu hóa ví "${target?.name || ''}"`);
   };
 
   // 4. XÓA VÍ
-  const handleDeleteWallet = async (id: string) => {
-
+  const handleDeleteWallet = async (id: string): Promise<boolean> => {
     try {
-      await api.accounts.delete(id);
-    } catch {
-      // ignore
+      const res = await api.accounts.delete(id);
+      if (res.success) {
+        const target = wallets.find((w) => w.id === id);
+        setWallets((prev) => prev.filter((w) => w.id !== id));
+        await fetchBackendData(true);
+        showToastMessage(`Đã xóa hoàn toàn ví "${target?.name || ''}"`);
+        return true;
+      }
+      showToastMessage(`⚠️ ${res.message || 'Không thể xóa ví.'}`);
+      return false;
+    } catch (err: any) {
+      showToastMessage(`⚠️ Lỗi xóa ví: ${err?.message || 'Không thể kết nối máy chủ'}`);
+      return false;
     }
-
-    const target = wallets.find((w) => w.id === id);
-    setWallets((prev) => prev.filter((w) => w.id !== id));
-    showToastMessage(`Đã xóa hoàn toàn ví "${target?.name || ''}"`);
   };
 
-  // 5. CHUYỂN TIỀN NỘI BỘ (Lưu vào MongoDB Atlas)
+  // 5. CHUYỂN TIỀN NỘI BỘ (Nguyên tử trên backend, không fallback local)
   const handleTransfer = async (data: {
     fromWalletId: string;
     toWalletId: string;
     amount: number;
     note?: string;
     dateTime?: string;
-  }) => {
-    const virtualFundWallet: Wallet = {
-      id: fundAccountId || 'w-fund',
-      name: 'Quỹ gia đình chung',
-      type: 'Quỹ chung',
-      balance: fundBalance,
-      initialBalance: fundBalance,
-      ownerName: 'Gia đình',
-      active: true,
-    };
+    clientRequestId?: string;
+  }): Promise<boolean> => {
+    const virtualFundWallet: Wallet | null = fundAccountId
+      ? {
+          id: fundAccountId,
+          name: 'Quỹ gia đình chung',
+          type: 'Quỹ chung',
+          balance: fundBalance,
+          initialBalance: fundBalance,
+          ownerName: 'Gia đình',
+          active: true,
+        }
+      : {
+          id: 'w-fund',
+          name: 'Quỹ gia đình chung',
+          type: 'Quỹ chung',
+          balance: fundBalance,
+          initialBalance: fundBalance,
+          ownerName: 'Gia đình',
+          active: true,
+        };
     const transferPool = [...wallets, virtualFundWallet];
 
     const sourceW = transferPool.find((w) => w.id === data.fromWalletId);
     const destW = transferPool.find((w) => w.id === data.toWalletId);
 
     if (!sourceW || !destW) {
-      showToastMessage('Ví không hợp lệ.');
-      return;
+      showToastMessage('Ví nguồn hoặc ví đích không hợp lệ.');
+      return false;
+    }
+
+    if (sourceW.id === destW.id) {
+      showToastMessage('Ví nguồn và ví đích không được trùng nhau.');
+      return false;
     }
 
     if (sourceW.balance < data.amount) {
       showToastMessage(`Số dư ví "${sourceW.name}" không đủ.`);
-      return;
+      return false;
     }
 
     const isSourceFund =
@@ -847,216 +939,172 @@ export function App() {
     const isDestFund =
       destW.id === 'w-fund' || destW.id === fundAccountId || destW.type === 'Quỹ chung';
 
-    // Nếu ví Quỹ chung đang dùng ID tạm 'w-fund', thử lấy ID thật từ backend trước khi transfer
-    let resolvedFromId = sourceW.id;
-    let resolvedToId = destW.id;
-    if (resolvedFromId === 'w-fund' || resolvedToId === 'w-fund') {
-      try {
+    try {
+      let resolvedFromId = sourceW.id;
+      let resolvedToId = destW.id;
+
+      // Nếu ví Quỹ chung đang dùng ID tạm 'w-fund', lấy (hoặc tạo) ID thật từ backend
+      if (resolvedFromId === 'w-fund' || resolvedToId === 'w-fund') {
         const accRes = await api.accounts.list();
-        const backendFundAcc = accRes.data?.find(
+        const matchingFunds = (accRes.data || []).filter(
           (a: any) =>
-            a.household_id ||
-            a.name?.toLowerCase().includes('quỹ') ||
-            a.name?.toLowerCase().includes('quy')
+            (currentHouseholdId && a.household_id === currentHouseholdId) ||
+            (!currentHouseholdId && (a.household_id || a.name?.toLowerCase().includes('quỹ') || a.name?.toLowerCase().includes('quy')))
         );
+        let backendFundAcc =
+          matchingFunds.find((a: any) => Number(a.balance || 0) > 0) || matchingFunds[0];
+
+        if (!backendFundAcc && isDestFund && currentHouseholdId) {
+          const createdFund = await api.accounts.create({
+            name: 'Quỹ gia đình chung',
+            type: 'bank',
+            initial_balance: 0,
+            household_id: currentHouseholdId,
+          });
+          if (createdFund.success && createdFund.data) {
+            backendFundAcc = createdFund.data;
+          }
+        }
+
         if (backendFundAcc?.id) {
           setFundAccountId(backendFundAcc.id);
           if (isSourceFund) resolvedFromId = backendFundAcc.id;
           if (isDestFund) resolvedToId = backendFundAcc.id;
         }
-      } catch {
-        // Bỏ qua nếu offline
       }
-    }
 
-    // Nếu cả 2 ví đều có ID thật trên backend -> gọi API transfer
-    if (resolvedFromId !== 'w-fund' && resolvedToId !== 'w-fund') {
-      try {
-        const res = await api.transactions.transfer({
-          from_account_id: resolvedFromId,
-          to_account_id: resolvedToId,
-          amount: data.amount,
-          note: data.note,
-        });
-
-        if (res.success) {
-          const fromBal = res.balances?.from_balance !== undefined ? res.balances.from_balance : sourceW.balance - data.amount;
-          const toBal = res.balances?.to_balance !== undefined ? res.balances.to_balance : destW.balance + data.amount;
-
-          if (isSourceFund) setFamilyFundBalance(fromBal);
-          if (isDestFund) setFamilyFundBalance(toBal);
-
-          setWallets((prev) =>
-            prev.map((w) => {
-              if (!isSourceFund && w.id === sourceW.id) return { ...w, balance: fromBal };
-              if (!isDestFund && w.id === destW.id) return { ...w, balance: toBal };
-              return w;
-            })
-          );
-          await fetchBackendData();
-          showToastMessage(`✅ Đã chuyển ${data.amount.toLocaleString('vi-VN')} đ từ ${sourceW.name} đến ${destW.name}`);
-          return;
-        }
-      } catch (err: any) {
-        console.warn('Lỗi chuyển tiền backend, chuyển local:', err);
+      if (resolvedFromId === 'w-fund' || resolvedToId === 'w-fund') {
+        showToastMessage('⚠️ Không tìm thấy tài khoản Quỹ gia đình chung trên máy chủ.');
+        return false;
       }
-    } else if (isSourceFund && !isDestFund) {
-      // Quỹ ảo -> ví cá nhân thật: ghi nhận giao dịch income vào ví đích trên backend
-      try {
-        await api.transactions.create({
-          account_id: destW.id,
-          amount: data.amount,
-          type: 'income',
-          category: 'Chuyển từ quỹ',
-          note: data.note || `Nhận chuyển từ Quỹ gia đình chung`,
-        });
-      } catch (err) {
-        console.warn('Lỗi đồng bộ chuyển từ quỹ lên backend:', err);
+
+      const res = await api.transactions.transfer({
+        from_account_id: resolvedFromId,
+        to_account_id: resolvedToId,
+        amount: data.amount,
+        note: data.note,
+        client_request_id: data.clientRequestId,
+      });
+
+      if (res.success) {
+        const fromBal = res.balances?.from_balance !== undefined ? res.balances.from_balance : sourceW.balance - data.amount;
+        const toBal = res.balances?.to_balance !== undefined ? res.balances.to_balance : destW.balance + data.amount;
+
+        if (isSourceFund) setFamilyFundBalance(fromBal);
+        if (isDestFund) setFamilyFundBalance(toBal);
+
+        setWallets((prev) =>
+          prev.map((w) => {
+            if (!isSourceFund && w.id === sourceW.id) return { ...w, balance: fromBal };
+            if (!isDestFund && w.id === destW.id) return { ...w, balance: toBal };
+            return w;
+          })
+        );
+        await fetchBackendData(true);
+        showToastMessage(`✅ Đã chuyển ${data.amount.toLocaleString('vi-VN')} đ từ ${sourceW.name} đến ${destW.name}`);
+        return true;
       }
-    } else if (!isSourceFund && isDestFund) {
-      // Ví cá nhân thật -> quỹ ảo: ghi nhận giao dịch expense từ ví nguồn trên backend
-      try {
-        await api.transactions.create({
-          account_id: sourceW.id,
-          amount: data.amount,
-          type: 'expense',
-          category: 'Đóng góp quỹ',
-          note: data.note || `Chuyển vào Quỹ gia đình chung`,
-        });
-      } catch (err) {
-        console.warn('Lỗi đồng bộ chuyển vào quỹ lên backend:', err);
+
+      showToastMessage(`⚠️ ${res.message || 'Không thể thực hiện chuyển tiền.'}`);
+      return false;
+    } catch (err: any) {
+      if (isReconcilableServerError(err)) {
+        await fetchBackendData(true);
+        showToastMessage(
+          '⚠️ Kết nối bị gián đoạn hoặc máy chủ phản hồi chậm. Đã đối soát lại số dư mới nhất từ máy chủ.'
+        );
+      } else {
+        showToastMessage(`⚠️ Lỗi chuyển tiền: ${err?.message || 'Không thể thực hiện chuyển tiền'}`);
       }
+      return false;
     }
-
-    // Cập nhật số dư local cho cả Quỹ chung và Ví cá nhân
-    if (isSourceFund) {
-      setFamilyFundBalance(Math.max(0, fundBalance - data.amount));
-    }
-    if (isDestFund) {
-      setFamilyFundBalance(fundBalance + data.amount);
-    }
-
-    setWallets((prev) =>
-      prev.map((w) => {
-        if (!isSourceFund && w.id === sourceW.id) return { ...w, balance: w.balance - data.amount };
-        if (!isDestFund && w.id === destW.id) return { ...w, balance: w.balance + data.amount };
-        return w;
-      })
-    );
-
-    const localTx: Transaction = {
-      id: `tx-${Date.now()}`,
-      title: data.note || (isDestFund ? `Góp quỹ gia đình` : `Chuyển ví: ${sourceW.name} ➔ ${destW.name}`),
-      user: currentUser?.name || 'Tôi',
-      time: 'Vừa xong',
-      amount: data.amount,
-      type: isDestFund ? 'contribution' : 'transfer',
-      category: isDestFund ? 'Đóng góp quỹ' : 'Chuyển ví',
-      iconType: 'transfer',
-      sourceWalletId: sourceW.id,
-      sourceWalletName: sourceW.name,
-      destinationWalletId: destW.id,
-      destinationWalletName: destW.name,
-    };
-    setTransactions((prev) => [localTx, ...prev]);
-
-    showToastMessage(`✅ Đã chuyển ${data.amount.toLocaleString('vi-VN')} đ từ ${sourceW.name} đến ${destW.name}`);
   };
 
-  // 6. NẠP QUỸ CHUNG (Lưu vào MongoDB Atlas - Quỹ chung ĐỘC LẬP)
+  // 6. NẠP QUỸ CHUNG (Lưu nguyên tử vào backend, không cập nhật lạc quan trước khi xác nhận)
   const handleDeposit = async (data: {
     amount: number;
     user: string;
     note: string;
     sourceWalletId?: string;
     dateTime?: string;
-  }) => {
-    // 1. Xác định chính xác ví nguồn cá nhân trích nộp
+    clientRequestId?: string;
+  }): Promise<boolean> => {
     const sourceW =
       wallets.find((w) => w.id === data.sourceWalletId) ||
       wallets[0];
 
     if (!sourceW) {
       showToastMessage('Vui lòng chọn nguồn tiền nạp quỹ.');
-      return;
+      return false;
     }
 
     if (sourceW.balance < data.amount) {
       showToastMessage(`Số dư ví "${sourceW.name}" không đủ để nạp quỹ.`);
-      return;
+      return false;
     }
 
-    // 2. Cập nhật số dư: Trừ tiền ví cá nhân, Quỹ gia đình tăng độc lập
-    const newSourceBal = sourceW.balance - data.amount;
-    const newFundBalance = familyFundBalance + data.amount;
-    setWallets((prev) =>
-      prev.map((w) => (w.id === sourceW.id ? { ...w, balance: newSourceBal } : w))
-    );
-    setFamilyFundBalance(newFundBalance);
-
-    const depositTx: Transaction = {
-      id: `tx-${Date.now()}`,
-      title: data.note || 'Nộp quỹ gia đình',
-      user: data.user || currentUser?.name || 'Tôi',
-      time: 'Vừa xong',
-      amount: data.amount,
-      type: 'contribution',
-      category: 'Đóng góp quỹ',
-      iconType: 'transfer',
-      sourceWalletId: sourceW.id,
-      sourceWalletName: sourceW.name,
-    };
-    setTransactions((prev) => [depositTx, ...prev]);
-
     try {
-      // Tìm tài khoản Quỹ chung trên backend (ưu tiên đúng gia đình đang hoạt động & ví có số dư)
-      const accountsRes = await api.accounts.list();
-      const matchingFunds = (accountsRes.data || []).filter(
-        (a: any) =>
-          (currentHouseholdId && a.household_id === currentHouseholdId) ||
-          (!currentHouseholdId && (a.household_id || a.name?.toLowerCase().includes('quỹ') || a.name?.toLowerCase().includes('quy')))
-      );
-      let backendFundAcc =
-        matchingFunds.find((a: any) => Number(a.balance || 0) > 0) ||
-        matchingFunds[0];
+      let resolvedFundId = fundAccountId;
+      if (!resolvedFundId) {
+        const accountsRes = await api.accounts.list();
+        const matchingFunds = (accountsRes.data || []).filter(
+          (a: any) =>
+            (currentHouseholdId && a.household_id === currentHouseholdId) ||
+            (!currentHouseholdId && (a.household_id || a.name?.toLowerCase().includes('quỹ') || a.name?.toLowerCase().includes('quy')))
+        );
+        let backendFundAcc =
+          matchingFunds.find((a: any) => Number(a.balance || 0) > 0) ||
+          matchingFunds[0];
 
-      if (!backendFundAcc && currentHouseholdId) {
-        const createdFund = await api.accounts.create({
-          name: 'Quỹ gia đình chung',
-          type: 'bank',
-          initial_balance: 0,
-          household_id: currentHouseholdId,
-        });
-        if (createdFund.success && createdFund.data) {
-          backendFundAcc = createdFund.data;
+        if (!backendFundAcc && currentHouseholdId) {
+          const createdFund = await api.accounts.create({
+            name: 'Quỹ gia đình chung',
+            type: 'bank',
+            initial_balance: 0,
+            household_id: currentHouseholdId,
+          });
+          if (createdFund.success && createdFund.data) {
+            backendFundAcc = createdFund.data;
+          }
         }
+        resolvedFundId = backendFundAcc?.id || null;
+        if (resolvedFundId) setFundAccountId(resolvedFundId);
       }
 
-      if (backendFundAcc && backendFundAcc.id !== sourceW.id) {
-        setFundAccountId(backendFundAcc.id);
-        const transferRes = await api.transactions.transfer({
-          from_account_id: sourceW.id,
-          to_account_id: backendFundAcc.id,
-          amount: data.amount,
-          note: data.note || 'Nạp quỹ chung gia đình',
-        });
+      if (!resolvedFundId || resolvedFundId === sourceW.id) {
+        showToastMessage('⚠️ Không tìm thấy tài khoản Quỹ gia đình chung hợp lệ trên máy chủ.');
+        return false;
+      }
+
+      const transferRes = await api.transactions.transfer({
+        from_account_id: sourceW.id,
+        to_account_id: resolvedFundId,
+        amount: data.amount,
+        note: data.note || 'Nạp quỹ chung gia đình',
+        client_request_id: data.clientRequestId,
+      });
+
+      if (transferRes.success) {
         if (transferRes.balances?.to_balance !== undefined) {
           setFamilyFundBalance(transferRes.balances.to_balance);
         }
         await fetchBackendData(true);
         showToastMessage(`✅ Đã nộp +${data.amount.toLocaleString('vi-VN')} đ từ ${sourceW.name} vào Quỹ chung`);
-        return;
+        return true;
       }
 
-      throw new Error('Không tìm thấy tài khoản Quỹ gia đình chung trên server');
+      showToastMessage(`⚠️ ${transferRes.message || 'Không thể nạp quỹ chung'}`);
+      return false;
     } catch (err: any) {
-      // Hoàn tác số dư local nếu lưu backend thất bại để không hiển thị số dư ảo
-      setWallets((prev) =>
-        prev.map((w) => (w.id === sourceW.id ? { ...w, balance: sourceW.balance } : w))
-      );
-      setFamilyFundBalance(familyFundBalance);
-      setTransactions((prev) => prev.filter((t) => t.id !== depositTx.id));
-      showToastMessage(`⚠️ Lỗi nạp quỹ: ${err?.message || 'Không thể kết nối server'}`);
+      if (isReconcilableServerError(err)) {
+        await fetchBackendData(true);
+        showToastMessage(
+          '⚠️ Kết nối bị gián đoạn khi nạp quỹ. Đã đối soát lại số dư và lịch sử từ máy chủ.'
+        );
+      } else {
+        showToastMessage(`⚠️ Lỗi nạp quỹ: ${err?.message || 'Không thể kết nối server'}`);
+      }
+      return false;
     }
   };
 
@@ -1068,7 +1116,8 @@ export function App() {
     user: string;
     sourceWalletId?: string;
     dateTime?: string;
-  }) => {
+    clientRequestId?: string;
+  }): Promise<boolean> => {
     const virtualFundWallet: Wallet | null = fundAccountId
       ? {
           id: fundAccountId,
@@ -1085,12 +1134,12 @@ export function App() {
     const targetWallet = pool.find((w) => w.id === data.sourceWalletId) || wallets[0] || virtualFundWallet;
     if (!targetWallet) {
       showToastMessage('Vui lòng tạo hoặc chọn ví tiền trước khi chi tiêu.');
-      return;
+      return false;
     }
 
     if (targetWallet.balance < data.amount) {
       showToastMessage(`⚠️ Không đủ tiền thực hiện yêu cầu! Số dư ví "${targetWallet.name}" chỉ còn ${targetWallet.balance.toLocaleString('vi-VN')} đ.`);
-      return;
+      return false;
     }
 
     const isFundTarget = Boolean(fundAccountId && targetWallet.id === fundAccountId);
@@ -1102,15 +1151,10 @@ export function App() {
         type: 'expense',
         category: data.category,
         note: data.title,
+        client_request_id: data.clientRequestId,
       });
 
       if (res.success && res.data) {
-        const newTx = mapBackendTransactionToUi(res.data, currentUser?.name || 'Tôi');
-        newTx.category = data.category;
-        newTx.user = res.data.user_name || currentUser?.name || data.user || 'Tôi';
-        newTx.sourceWalletName = targetWallet.name;
-        setTransactions((prev) => [newTx, ...prev]);
-
         const newBalance = res.balance !== undefined ? res.balance : targetWallet.balance - data.amount;
         if (isFundTarget) {
           setFamilyFundBalance(newBalance);
@@ -1121,12 +1165,19 @@ export function App() {
         }
         await fetchBackendData(true);
         showToastMessage(`✅ Đã lưu chi tiêu -${data.amount.toLocaleString('vi-VN')} đ!`);
+        return true;
       } else {
         showToastMessage(`⚠️ Lỗi: ${res.message || 'Không thể tạo chi tiêu'}`);
+        return false;
       }
     } catch (err: any) {
-      console.warn('Lỗi lưu giao dịch:', err);
-      showToastMessage(`⚠️ Lỗi lưu giao dịch: ${err.message || 'Không thể tạo giao dịch'}`);
+      if (isReconcilableServerError(err)) {
+        await fetchBackendData(true);
+        showToastMessage('⚠️ Mất kết nối khi lưu chi tiêu. Đã đối soát lại dữ liệu từ máy chủ.');
+      } else {
+        showToastMessage(`⚠️ Lỗi lưu giao dịch: ${err.message || 'Không thể tạo giao dịch'}`);
+      }
+      return false;
     }
   };
 
@@ -1138,7 +1189,8 @@ export function App() {
     user: string;
     destinationWalletId?: string;
     dateTime?: string;
-  }) => {
+    clientRequestId?: string;
+  }): Promise<boolean> => {
     const virtualFundWallet: Wallet | null = fundAccountId
       ? {
           id: fundAccountId,
@@ -1156,7 +1208,7 @@ export function App() {
 
     if (!targetWallet) {
       showToastMessage('Vui lòng tạo hoặc chọn ví tiền để nhận thu nhập.');
-      return;
+      return false;
     }
 
     const isFundTarget = Boolean(fundAccountId && targetWallet.id === fundAccountId);
@@ -1168,15 +1220,10 @@ export function App() {
         type: 'income',
         category: data.category,
         note: data.title,
+        client_request_id: data.clientRequestId,
       });
 
       if (res.success && res.data) {
-        const newTx = mapBackendTransactionToUi(res.data, currentUser?.name || 'Tôi');
-        newTx.category = data.category || 'Thu nhập';
-        newTx.user = res.data.user_name || currentUser?.name || data.user || 'Tôi';
-        newTx.sourceWalletName = targetWallet.name;
-        setTransactions((prev) => [newTx, ...prev]);
-
         const newBalance = res.balance !== undefined ? res.balance : targetWallet.balance + data.amount;
         if (isFundTarget) {
           setFamilyFundBalance(newBalance);
@@ -1187,49 +1234,70 @@ export function App() {
         }
         await fetchBackendData(true);
         showToastMessage(`✅ Đã lưu khoản thu +${data.amount.toLocaleString('vi-VN')} đ!`);
-        return;
+        return true;
       } else {
         showToastMessage(`⚠️ Lỗi: ${res.message || 'Không thể tạo thu nhập'}`);
-        return;
+        return false;
       }
     } catch (err: any) {
-      console.warn('Lỗi lưu thu nhập:', err);
-      showToastMessage(`⚠️ Lỗi lưu thu nhập: ${err.message || 'Không thể tạo giao dịch'}`);
+      if (isReconcilableServerError(err)) {
+        await fetchBackendData(true);
+        showToastMessage('⚠️ Mất kết nối khi lưu thu nhập. Đã đối soát lại dữ liệu từ máy chủ.');
+      } else {
+        showToastMessage(`⚠️ Lỗi lưu thu nhập: ${err.message || 'Không thể tạo giao dịch'}`);
+      }
+      return false;
     }
   };
 
-  // 9. XÓA GIAO DỊCH (Xóa khỏi MongoDB Atlas và cập nhật lại số dư ví)
+  // 9. XÓA GIAO DỊCH (Xóa khỏi server và đồng bộ lại số dư ví)
   const handleDeleteTransaction = async (id: string) => {
-
     try {
       const res = await api.transactions.delete(id);
       if (res.success) {
         setTransactions((prev) => prev.filter((t) => t.id !== id));
-        await fetchBackendData();
-        showToastMessage('✅ Đã xóa giao dịch khỏi MongoDB Atlas thành công!');
+        await fetchBackendData(true);
+        showToastMessage('✅ Đã xóa giao dịch thành công!');
       } else {
         showToastMessage(`⚠️ Không thể xóa: ${res.message || 'Lỗi server'}`);
       }
     } catch (err: any) {
+      if (isReconcilableServerError(err)) {
+        await fetchBackendData(true);
+      }
       showToastMessage(`⚠️ Lỗi xóa giao dịch: ${err.message || 'Không thể xóa'}`);
     }
   };
 
-  // 8. CẬP NHẬT HẠN MỨC
-  const handleUpdateLimit = (category: string, newLimit: number) => {
-
-    setBudgetLimits((prev) => {
-      const updated = prev.some((b) => b.category === category)
-        ? prev.map((b) => (b.category === category ? { ...b, limit: newLimit } : b))
-        : [...prev, { id: `b-${Date.now()}`, category, limit: newLimit }];
-      if (typeof window !== 'undefined' && window.localStorage) {
-        try {
-          window.localStorage.setItem('homeflow_budget_limits', JSON.stringify(updated));
-        } catch {}
+  // 8. CẬP NHẬT HẠN MỨC (Lưu đồng bộ lên backend categories)
+  const handleUpdateLimit = async (category: string, newLimit: number): Promise<boolean> => {
+    try {
+      const res = await api.categories.updateBudget({
+        category,
+        limit: newLimit,
+      });
+      if (!res.success) {
+        showToastMessage(`⚠️ Không thể lưu hạn mức: ${res.message || 'Lỗi máy chủ'}`);
+        return false;
       }
-      return updated;
-    });
-    showToastMessage(`Đã cập nhật hạn mức danh mục "${category}" thành ${newLimit.toLocaleString('vi-VN')} đ`);
+      setBudgetLimits((prev) => {
+        const base = prev.length > 0 ? prev : INITIAL_BUDGET_LIMITS;
+        const updated = base.some((b) => b.category === category)
+          ? base.map((b) => (b.category === category ? { ...b, limit: newLimit } : b))
+          : [...base, { id: res.data?.id || `b-${Date.now()}`, category, limit: newLimit }];
+        if (typeof window !== 'undefined' && window.localStorage) {
+          try {
+            window.localStorage.setItem('homeflow_budget_limits', JSON.stringify(updated));
+          } catch {}
+        }
+        return updated;
+      });
+      showToastMessage(`✅ Đã cập nhật hạn mức "${category}" thành ${newLimit.toLocaleString('vi-VN')} đ`);
+      return true;
+    } catch (err: any) {
+      showToastMessage(`⚠️ Lỗi lưu hạn mức: ${err?.message || 'Không thể kết nối máy chủ'}`);
+      return false;
+    }
   };
 
   // 9. MỜI NGƯỜI THÂN
@@ -1315,24 +1383,17 @@ export function App() {
   // 10. ĐÓNG, XÁC NHẬN HOẶC TỪ CHỐI LỜI MỜI GIA NHẬP GIA ĐÌNH QUA LINK / QR / MÃ MỜI / EMAIL
   const handleCloseConfirmInvite = () => {
     if (isAcceptingRef.current || isRejectingRef.current) return;
-    if (pendingInvitation && !pendingInvitation.invited_email && pendingInvitation.token) {
-      // Giữ lại lời mời qua link/QR khi người dùng chỉ bấm đóng hộp thoại (chưa đồng ý / từ chối)
-      setDismissedUrlInvite(pendingInvitation);
-    }
     setInviteModalError(null);
     setPendingInvitation(null);
   };
 
   const handleNextIncomingInvitation = () => {
-    if (!pendingInvitation || incomingInvitations.length <= 1) return;
-    const currentIdx = incomingInvitations.findIndex(
-      (inv) =>
-        (inv.invitation_id && inv.invitation_id === pendingInvitation.invitation_id) ||
-        inv.household_id === pendingInvitation.household_id
-    );
-    const nextIdx = currentIdx >= 0 ? (currentIdx + 1) % incomingInvitations.length : 0;
+    if (!pendingInvitation || allPendingInvites.length <= 1) return;
+    const currentKey = getInviteKey(pendingInvitation);
+    const currentIdx = allPendingInvites.findIndex((inv) => getInviteKey(inv) === currentKey);
+    const nextIdx = currentIdx >= 0 ? (currentIdx + 1) % allPendingInvites.length : 0;
     setInviteModalError(null);
-    setPendingInvitation(incomingInvitations[nextIdx]);
+    setPendingInvitation(allPendingInvites[nextIdx]);
   };
 
   const handleConfirmJoinHousehold = async () => {
@@ -1347,6 +1408,16 @@ export function App() {
     setIsAcceptingInvite(true);
     setInviteModalError(null);
     const targetInvite = pendingInvitation;
+    const targetKey = getInviteKey(targetInvite);
+    const targetToken =
+      targetInvite.token ||
+      (urlInvitation &&
+      urlInvitation.invitation_id &&
+      targetInvite.invitation_id &&
+      urlInvitation.invitation_id === targetInvite.invitation_id
+        ? urlInvitation.token
+        : undefined);
+
     try {
       const acceptPayload = targetInvite.token
         ? { token: targetInvite.token }
@@ -1354,14 +1425,10 @@ export function App() {
       const res = await api.households.acceptInvitation(acceptPayload);
       if (res.success) {
         showToastMessage(`🎉 Bạn đã tham gia gia đình "${targetInvite.household_name}" thành công!`);
-        clearPendingInviteFromStorage();
-        setDismissedUrlInvite(null);
-        const remaining = incomingInvitations.filter(
-          (inv) =>
-            inv.invitation_id !== targetInvite.invitation_id &&
-            inv.household_id !== targetInvite.household_id
-        );
-        setIncomingInvitations(remaining);
+        if (targetToken) {
+          clearPendingInviteFromStorage(targetToken);
+        }
+        setIncomingInvitations((prev) => prev.filter((inv) => getInviteKey(inv) !== targetKey));
         if (res.household_id) {
           setCurrentHouseholdId(res.household_id);
           if (typeof window !== 'undefined' && window.localStorage) {
@@ -1382,13 +1449,12 @@ export function App() {
       setInviteModalError(msg);
       showToastMessage(`⚠️ Lỗi: ${msg}`);
 
-      // Chỉ xóa token khi lời mời chắc chắn hết hạn / bị thu hồi / không hợp lệ / đã dùng (400/404/409/410)
+      // Chỉ xóa ĐÚNG lời mời & token bị lỗi cuối (400/404/409/410); không đụng tới token link khác
       if (isTerminalInviteError(err)) {
-        clearPendingInviteFromStorage();
-        setDismissedUrlInvite(null);
-        setIncomingInvitations((prev) =>
-          prev.filter((inv) => inv.invitation_id !== targetInvite.invitation_id)
-        );
+        if (targetToken) {
+          clearPendingInviteFromStorage(targetToken);
+        }
+        setIncomingInvitations((prev) => prev.filter((inv) => getInviteKey(inv) !== targetKey));
         setPendingInvitation(null);
       }
       // Lỗi mạng (status=0) / 5xx / 403 sai tài khoản: giữ nguyên lời mời & token để thử lại
@@ -1404,8 +1470,10 @@ export function App() {
     try {
       const res = await api.households.acceptInvitation(codeOrLink);
       if (res.success) {
-        clearPendingInviteFromStorage();
-        setDismissedUrlInvite(null);
+        const cleaned = codeOrLink.trim();
+        if (urlInvitation?.token && cleaned.includes(urlInvitation.token)) {
+          clearPendingInviteFromStorage(urlInvitation.token);
+        }
         if (res.household_id) {
           setCurrentHouseholdId(res.household_id);
           if (typeof window !== 'undefined' && window.localStorage) {
@@ -1431,6 +1499,15 @@ export function App() {
   const handleRejectInvitation = async () => {
     if (!pendingInvitation || isAcceptingRef.current || isRejectingRef.current) return;
     const targetInvite = pendingInvitation;
+    const targetKey = getInviteKey(targetInvite);
+    const targetToken =
+      targetInvite.token ||
+      (urlInvitation &&
+      urlInvitation.invitation_id &&
+      targetInvite.invitation_id &&
+      urlInvitation.invitation_id === targetInvite.invitation_id
+        ? urlInvitation.token
+        : undefined);
 
     // Lời mời gửi qua email (hoặc có invitation_id + invited_email) bắt buộc phải gọi API reject
     if (targetInvite.invited_email && (targetInvite.invitation_id || targetInvite.token)) {
@@ -1457,23 +1534,20 @@ export function App() {
           return;
         }
 
-        clearPendingInviteFromStorage();
-        setDismissedUrlInvite(null);
-        const remaining = incomingInvitations.filter(
-          (inv) => inv.invitation_id !== targetInvite.invitation_id
-        );
-        setIncomingInvitations(remaining);
+        if (targetToken) {
+          clearPendingInviteFromStorage(targetToken);
+        }
+        setIncomingInvitations((prev) => prev.filter((inv) => getInviteKey(inv) !== targetKey));
         setPendingInvitation(null);
         showToastMessage('Đã từ chối lời mời gia nhập gia đình.');
         await fetchBackendData(true);
       } catch (err: any) {
         const msg = err?.message || 'Không thể từ chối lời mời. Vui lòng thử lại.';
         if (isTerminalInviteError(err)) {
-          clearPendingInviteFromStorage();
-          setDismissedUrlInvite(null);
-          setIncomingInvitations((prev) =>
-            prev.filter((inv) => inv.invitation_id !== targetInvite.invitation_id)
-          );
+          if (targetToken) {
+            clearPendingInviteFromStorage(targetToken);
+          }
+          setIncomingInvitations((prev) => prev.filter((inv) => getInviteKey(inv) !== targetKey));
           setPendingInvitation(null);
           showToastMessage(`⚠️ ${msg}`);
         } else {
@@ -1488,20 +1562,24 @@ export function App() {
       return;
     }
 
-    // Lời mời qua liên kết/QR không gắn email cá nhân -> bỏ qua trên thiết bị này & xóa token local
-    clearPendingInviteFromStorage();
-    setDismissedUrlInvite(null);
+    // Lời mời qua liên kết/QR không gắn email cá nhân -> chỉ xóa đúng token liên kết này
+    clearPendingInviteFromStorage(targetInvite.token);
     setInviteModalError(null);
     setPendingInvitation(null);
     showToastMessage('Đã từ chối lời mời qua liên kết.');
   };
 
   const handleToggleTask = async (id: string) => {
-    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, completed: !t.completed } : t)));
     try {
-      await api.tasks.toggle(id);
+      const res = await api.tasks.toggle(id);
+      if (res.success) {
+        setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, completed: !t.completed } : t)));
+        await fetchBackendData(true);
+      } else {
+        showToastMessage(`⚠️ Không thể cập nhật việc nhà: ${res.message || 'Lỗi server'}`);
+      }
     } catch (err: any) {
-      console.warn('Lỗi cập nhật việc nhà trên MongoDB:', err);
+      showToastMessage(`⚠️ Lỗi cập nhật việc nhà: ${err?.message || 'Không thể kết nối máy chủ'}`);
     }
   };
 
@@ -1523,18 +1601,16 @@ export function App() {
       if (res.success && res.data) {
         const saved = mapBackendTaskToUi(res.data);
         setTasks((prev) => [saved, ...prev]);
-        showToastMessage(`✅ Đã lưu việc nhà "${newTask.title}" lên MongoDB Atlas!`);
+        showToastMessage(`✅ Đã lưu việc nhà "${newTask.title}"!`);
         return;
       }
+      showToastMessage(`⚠️ Lỗi lưu việc nhà: ${res.message || 'Không thể tạo việc nhà'}`);
     } catch (err: any) {
-      console.warn('Lỗi lưu việc nhà lên MongoDB Atlas:', err);
       showToastMessage(`⚠️ Lỗi lưu việc nhà: ${err.message || 'Không thể tạo việc nhà'}`);
     }
-
-    setTasks((prev) => [newTask, ...prev]);
   };
 
-  // 11. CHỨC NĂNG CÔNG NỢ (Lưu vào MongoDB Atlas hoặc Local)
+  // 11. CHỨC NĂNG CÔNG NỢ (Không fallback local khi backend lỗi)
   const handleAddDebt = async (data: {
     type: DebtType;
     personName: string;
@@ -1545,7 +1621,8 @@ export function App() {
     note?: string;
     walletId?: string;
     affectWallet?: boolean;
-  }) => {
+  }): Promise<boolean> => {
+    const resolvedWalletId = data.walletId === 'w-fund' ? (fundAccountId || undefined) : data.walletId;
     try {
       const res = await api.debts.create({
         type: data.type,
@@ -1555,57 +1632,30 @@ export function App() {
         start_date: data.startDate,
         due_date: data.dueDate,
         note: data.note,
-        wallet_id: data.walletId,
+        wallet_id: resolvedWalletId,
         affect_wallet: data.affectWallet,
       });
 
       if (res.success && res.data) {
         const saved = mapBackendDebtToUi(res.data);
         setDebts((prev) => [saved, ...prev]);
-        if (data.affectWallet && data.walletId) {
-          await fetchBackendData();
-        }
+        await fetchBackendData(true);
         showToastMessage(
           `✅ Đã lưu khoản ${data.type === 'lend' ? 'cho vay' : 'đi vay'} ${data.amount.toLocaleString('vi-VN')} đ!`
         );
-        return;
+        return true;
       }
+      showToastMessage(`⚠️ ${res.message || 'Không thể lưu khoản công nợ'}`);
+      return false;
     } catch (err: any) {
-      console.warn('Lỗi lưu công nợ backend, lưu local:', err);
+      if (isReconcilableServerError(err)) {
+        await fetchBackendData(true);
+        showToastMessage('⚠️ Mất kết nối khi lưu công nợ. Đã đối soát lại dữ liệu từ máy chủ.');
+      } else {
+        showToastMessage(`⚠️ Lỗi lưu công nợ: ${err?.message || 'Không thể tạo công nợ'}`);
+      }
+      return false;
     }
-
-    // Local fallback
-    const targetWallet = wallets.find((w) => w.id === data.walletId);
-    const newDebt: DebtItem = {
-      id: `debt-${Date.now()}`,
-      type: data.type,
-      personName: data.personName,
-      phoneNumber: data.phoneNumber,
-      amount: data.amount,
-      paidAmount: 0,
-      remainingAmount: data.amount,
-      startDate: new Date().toLocaleDateString('vi-VN'),
-      dueDate: data.dueDate,
-      note: data.note,
-      status: 'pending',
-      walletId: data.walletId,
-      walletName: targetWallet?.name,
-      payments: [],
-      createdAt: new Date().toLocaleDateString('vi-VN'),
-    };
-
-    setDebts((prev) => [newDebt, ...prev]);
-
-    if (data.affectWallet && targetWallet) {
-      const balanceChange = data.type === 'lend' ? -data.amount : data.amount;
-      setWallets((prev) =>
-        prev.map((w) => (w.id === targetWallet.id ? { ...w, balance: w.balance + balanceChange } : w))
-      );
-    }
-
-    showToastMessage(
-      `✅ Đã tạo khoản nợ: ${data.personName} (${data.amount.toLocaleString('vi-VN')} đ)`
-    );
   };
 
   const handlePayDebt = async (data: {
@@ -1614,65 +1664,47 @@ export function App() {
     note?: string;
     walletId?: string;
     affectWallet?: boolean;
-  }) => {
-    const isFundPayment = data.walletId === 'w-fund' || (fundAccountId && data.walletId === fundAccountId);
-    const isVirtualFund = data.walletId === 'w-fund';
+    clientRequestId?: string;
+  }): Promise<boolean> => {
     const targetDebt = debts.find((d) => d.id === data.debtId);
+    if (targetDebt && data.amount > targetDebt.remainingAmount) {
+      showToastMessage(`⚠️ Số tiền thanh toán không được vượt quá phần còn nợ (${targetDebt.remainingAmount.toLocaleString('vi-VN')} đ).`);
+      return false;
+    }
+
+    const resolvedWalletId = data.walletId === 'w-fund' ? (fundAccountId || undefined) : data.walletId;
+    if (data.affectWallet && data.walletId === 'w-fund' && !resolvedWalletId) {
+      showToastMessage('⚠️ Không tìm thấy tài khoản Quỹ gia đình chung trên máy chủ.');
+      return false;
+    }
 
     try {
       const res = await api.debts.pay(data.debtId, {
         amount: data.amount,
         note: data.note,
-        wallet_id: isVirtualFund ? undefined : data.walletId,
-        affect_wallet: isVirtualFund ? false : data.affectWallet,
+        wallet_id: resolvedWalletId,
+        affect_wallet: Boolean(data.affectWallet && resolvedWalletId),
+        client_request_id: data.clientRequestId,
       });
 
       if (res.success && res.data) {
         const updated = mapBackendDebtToUi(res.data);
         setDebts((prev) => prev.map((d) => (d.id === data.debtId ? updated : d)));
-        if (data.affectWallet && isVirtualFund && targetDebt) {
-          const delta = targetDebt.type === 'lend' ? data.amount : -data.amount;
-          setFamilyFundBalance((prev) => Math.max(0, prev + delta));
-        } else if (data.affectWallet && data.walletId) {
-          await fetchBackendData();
-        }
+        await fetchBackendData(true);
         showToastMessage(`✅ Đã ghi nhận thanh toán ${data.amount.toLocaleString('vi-VN')} đ!`);
-        return;
+        return true;
       }
+      showToastMessage(`⚠️ ${res.message || 'Không thể thanh toán công nợ'}`);
+      return false;
     } catch (err: any) {
-      console.warn('Lỗi thanh toán công nợ backend, lưu local:', err);
-    }
-
-    // Local fallback
-    const targetWallet = wallets.find((w) => w.id === data.walletId);
-
-    setDebts((prev) =>
-      prev.map((d) => {
-        if (d.id !== data.debtId) return d;
-        const newPaid = d.paidAmount + data.amount;
-        const newRemaining = Math.max(0, d.amount - newPaid);
-        const newStatus = newRemaining === 0 ? 'completed' : 'partial';
-        return {
-          ...d,
-          paidAmount: newPaid,
-          remainingAmount: newRemaining,
-          status: newStatus,
-        };
-      })
-    );
-
-    if (data.affectWallet && targetDebt) {
-      const balanceChange = targetDebt.type === 'lend' ? data.amount : -data.amount;
-      if (isFundPayment) {
-        setFamilyFundBalance((prev) => Math.max(0, prev + balanceChange));
-      } else if (targetWallet) {
-        setWallets((prev) =>
-          prev.map((w) => (w.id === targetWallet.id ? { ...w, balance: w.balance + balanceChange } : w))
-        );
+      if (isReconcilableServerError(err)) {
+        await fetchBackendData(true);
+        showToastMessage('⚠️ Kết nối gián đoạn khi thanh toán công nợ. Đã đối soát lại dữ liệu từ máy chủ.');
+      } else {
+        showToastMessage(`⚠️ Lỗi thanh toán công nợ: ${err?.message || 'Thao tác thất bại'}`);
       }
+      return false;
     }
-
-    showToastMessage(`✅ Đã thanh toán ${data.amount.toLocaleString('vi-VN')} đ`);
   };
 
   const handleCreatePlan = async (data: {
@@ -1730,20 +1762,21 @@ export function App() {
     }
   };
 
-  const handleDeleteDebt = async (id: string) => {
+  const handleDeleteDebt = async (id: string): Promise<boolean> => {
     try {
       const res = await api.debts.delete(id);
       if (res.success) {
         setDebts((prev) => prev.filter((d) => d.id !== id));
+        await fetchBackendData(true);
         showToastMessage('✅ Đã xóa khoản công nợ thành công!');
-        return;
+        return true;
       }
+      showToastMessage(`⚠️ ${res.message || 'Không thể xóa công nợ'}`);
+      return false;
     } catch (err: any) {
-      console.warn('Lỗi xóa công nợ backend, xóa local:', err);
+      showToastMessage(`⚠️ Lỗi xóa công nợ: ${err?.message || 'Không thể kết nối máy chủ'}`);
+      return false;
     }
-
-    setDebts((prev) => prev.filter((d) => d.id !== id));
-    showToastMessage('✅ Đã xóa khoản công nợ');
   };
 
   const renderActiveTabContent = () => {
@@ -1934,19 +1967,12 @@ export function App() {
                 ? 'Thống Kê'
                 : 'Gia Đình'
             }
-            unreadCount={
-              incomingInvitations.length +
-              (dismissedUrlInvite && !incomingInvitations.some((i) => i.household_id === dismissedUrlInvite.household_id) ? 1 : 0)
-            }
+            unreadCount={allPendingInvites.length}
             onLogoClick={() => setShowSplash(true)}
             onOpenNotifications={async () => {
               setInviteModalError(null);
-              if (incomingInvitations.length > 0) {
-                setPendingInvitation(incomingInvitations[0]);
-                return;
-              }
-              if (dismissedUrlInvite) {
-                setPendingInvitation(dismissedUrlInvite);
+              if (allPendingInvites.length > 0) {
+                setPendingInvitation(allPendingInvites[0]);
                 return;
               }
               const storedToken =
@@ -2046,14 +2072,12 @@ export function App() {
         visible={!!pendingInvitation}
         loading={isAcceptingInvite}
         invitationInfo={pendingInvitation}
-        pendingCount={incomingInvitations.length}
+        pendingCount={allPendingInvites.length}
         currentIndex={Math.max(
           0,
-          incomingInvitations.findIndex(
-            (inv) =>
-              (inv.invitation_id && inv.invitation_id === pendingInvitation?.invitation_id) ||
-              inv.household_id === pendingInvitation?.household_id
-          )
+          pendingInvitation
+            ? allPendingInvites.findIndex((inv) => getInviteKey(inv) === getInviteKey(pendingInvitation))
+            : 0
         )}
         errorMsg={inviteModalError}
         onClose={handleCloseConfirmInvite}

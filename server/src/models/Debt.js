@@ -25,6 +25,10 @@ const DebtPaymentSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
+    client_request_id: {
+      type: String,
+      default: null,
+    },
   },
   { _id: false }
 );

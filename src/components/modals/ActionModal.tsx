@@ -35,10 +35,40 @@ interface ActionModalProps {
   defaultWalletId?: string;
   budgetLimits?: CategoryBudget[];
   onClose: () => void;
-  onSubmitExpense: (data: { title: string; amount: number; category: string; user: string; sourceWalletId?: string; dateTime?: string }) => void;
-  onSubmitIncome?: (data: { title: string; amount: number; category: string; user: string; destinationWalletId?: string; dateTime?: string }) => void;
-  onSubmitDeposit: (data: { amount: number; user: string; note: string; sourceWalletId?: string; dateTime?: string }) => void;
-  onSubmitTransfer: (data: { fromWalletId: string; toWalletId: string; amount: number; note?: string; dateTime?: string }) => void;
+  onSubmitExpense: (data: {
+    title: string;
+    amount: number;
+    category: string;
+    user: string;
+    sourceWalletId?: string;
+    dateTime?: string;
+    clientRequestId?: string;
+  }) => Promise<boolean | void> | boolean | void;
+  onSubmitIncome?: (data: {
+    title: string;
+    amount: number;
+    category: string;
+    user: string;
+    destinationWalletId?: string;
+    dateTime?: string;
+    clientRequestId?: string;
+  }) => Promise<boolean | void> | boolean | void;
+  onSubmitDeposit: (data: {
+    amount: number;
+    user: string;
+    note: string;
+    sourceWalletId?: string;
+    dateTime?: string;
+    clientRequestId?: string;
+  }) => Promise<boolean | void> | boolean | void;
+  onSubmitTransfer: (data: {
+    fromWalletId: string;
+    toWalletId: string;
+    amount: number;
+    note?: string;
+    dateTime?: string;
+    clientRequestId?: string;
+  }) => Promise<boolean | void> | boolean | void;
   onNavigateTab?: (tab: any) => void;
 }
 
@@ -158,6 +188,9 @@ export const ActionModal: React.FC<ActionModalProps> = ({
 
   const [note, setNote] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const submittingRef = React.useRef<boolean>(false);
+  const clientRequestIdRef = React.useRef<string | null>(null);
   const [scanned, setScanned] = useState<boolean>(false);
   const [qrResult, setQrResult] = useState<{ raw: string; amount?: number; title?: string } | null>(null);
   const [qrMode, setQrMode] = useState<'idle' | 'camera' | 'scanned'>('idle');
@@ -349,8 +382,16 @@ export const ActionModal: React.FC<ActionModalProps> = ({
       setAmount('');
       setTitle('');
       setNote('');
+      setIsSubmitting(false);
+      submittingRef.current = false;
+      clientRequestIdRef.current = null;
     }
   }, [type]);
+
+  // Đặt lại clientRequestId khi người dùng thay đổi nội dung giao dịch (không reset khi retry cùng giao dịch lỗi)
+  useEffect(() => {
+    clientRequestIdRef.current = null;
+  }, [type, amount, fromWalletId, toWalletId, depositSourceId, title, note, category, transactionSubtype]);
 
   const [showDatePicker, setShowDatePicker] = useState<boolean>(false);
   const [showTimePicker, setShowTimePicker] = useState<boolean>(false);
@@ -361,7 +402,8 @@ export const ActionModal: React.FC<ActionModalProps> = ({
 
   if (!type) return null;
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
+    if (submittingRef.current) return;
     setErrorMsg(null);
 
     const numAmount = parseFloat(amount.replace(/\D/g, '')) || 0;
@@ -370,18 +412,46 @@ export const ActionModal: React.FC<ActionModalProps> = ({
       return;
     }
 
+    if (!clientRequestIdRef.current) {
+      clientRequestIdRef.current = `req_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    }
+    const reqId = clientRequestIdRef.current;
+
+    const runAsyncSubmit = async (fn: () => Promise<boolean | void> | boolean | void) => {
+      submittingRef.current = true;
+      setIsSubmitting(true);
+      try {
+        const result = await fn();
+        if (result === false) {
+          setErrorMsg('Giao dịch chưa được xác nhận trên máy chủ. Vui lòng kiểm tra số dư và thử lại.');
+          return;
+        }
+        clientRequestIdRef.current = null;
+        onClose();
+      } catch (err: any) {
+        setErrorMsg(err?.message || 'Giao dịch thất bại. Vui lòng thử lại.');
+      } finally {
+        submittingRef.current = false;
+        setIsSubmitting(false);
+      }
+    };
+
     if (type === 'income' || ((type === 'expense' || type === 'quick_add' || (type === 'qr' && qrExpenseMode)) && transactionSubtype === 'income')) {
       if (onSubmitIncome) {
-        onSubmitIncome({
-          title: title || 'Khoản thu nhập',
-          amount: numAmount,
-          category: category || 'Tiền lương',
-          user,
-          destinationWalletId: fromWalletId,
-          dateTime: dateTimeValue,
-        });
+        await runAsyncSubmit(() =>
+          onSubmitIncome({
+            title: title || 'Khoản thu nhập',
+            amount: numAmount,
+            category: category || 'Tiền lương',
+            user,
+            destinationWalletId: fromWalletId,
+            dateTime: dateTimeValue,
+            clientRequestId: reqId,
+          })
+        );
+      } else {
+        onClose();
       }
-      onClose();
     } else if (type === 'expense' || type === 'quick_add' || (type === 'qr' && qrExpenseMode)) {
       if (transactionSubtype !== 'income') {
         const sourceW = transferWallets.find((w) => w.id === fromWalletId);
@@ -396,15 +466,17 @@ export const ActionModal: React.FC<ActionModalProps> = ({
           return;
         }
       }
-      onSubmitExpense({
-        title: title || 'Chi tiêu gia đình',
-        amount: numAmount,
-        category,
-        user,
-        sourceWalletId: fromWalletId,
-        dateTime: dateTimeValue,
-      });
-      onClose();
+      await runAsyncSubmit(() =>
+        onSubmitExpense({
+          title: title || 'Chi tiêu gia đình',
+          amount: numAmount,
+          category,
+          user,
+          sourceWalletId: fromWalletId,
+          dateTime: dateTimeValue,
+          clientRequestId: reqId,
+        })
+      );
     } else if (type === 'deposit') {
       const sourceW = activeWallets.find((w) => w.id === depositSourceId);
       if (!sourceW) {
@@ -416,14 +488,16 @@ export const ActionModal: React.FC<ActionModalProps> = ({
         return;
       }
 
-      onSubmitDeposit({
-        amount: numAmount,
-        user,
-        note: note || 'Nộp quỹ gia đình',
-        sourceWalletId: depositSourceId,
-        dateTime: dateTimeValue,
-      });
-      onClose();
+      await runAsyncSubmit(() =>
+        onSubmitDeposit({
+          amount: numAmount,
+          user,
+          note: note || 'Nộp quỹ gia đình',
+          sourceWalletId: depositSourceId,
+          dateTime: dateTimeValue,
+          clientRequestId: reqId,
+        })
+      );
     } else if (type === 'transfer') {
       if (!fromWalletId) {
         setErrorMsg('Vui lòng chọn Ví nguồn.');
@@ -448,14 +522,16 @@ export const ActionModal: React.FC<ActionModalProps> = ({
         return;
       }
 
-      onSubmitTransfer({
-        fromWalletId,
-        toWalletId,
-        amount: numAmount,
-        note: note || 'Chuyển tiền nội bộ',
-        dateTime: dateTimeValue,
-      });
-      onClose();
+      await runAsyncSubmit(() =>
+        onSubmitTransfer({
+          fromWalletId,
+          toWalletId,
+          amount: numAmount,
+          note: note || 'Chuyển tiền nội bộ',
+          dateTime: dateTimeValue,
+          clientRequestId: reqId,
+        })
+      );
     }
   };
 
@@ -902,11 +978,14 @@ export const ActionModal: React.FC<ActionModalProps> = ({
                     {/* Submit Button */}
                     <TouchableOpacity
                       onPress={handleSubmit}
-                      style={styles.submitButton}
+                      disabled={isSubmitting}
+                      style={[styles.submitButton, isSubmitting && { opacity: 0.65 }]}
                       activeOpacity={0.8}
                     >
                       <Text style={styles.submitText}>
-                        {type === 'transfer'
+                        {isSubmitting
+                          ? 'Đang xử lý...'
+                          : type === 'transfer'
                           ? 'Xác nhận chuyển'
                           : type === 'deposit'
                           ? 'Nạp quỹ ngay'

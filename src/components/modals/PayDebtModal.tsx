@@ -26,7 +26,8 @@ interface PayDebtModalProps {
     note?: string;
     walletId?: string;
     affectWallet?: boolean;
-  }) => void;
+    clientRequestId?: string;
+  }) => Promise<boolean | void> | boolean | void;
 }
 
 export const PayDebtModal: React.FC<PayDebtModalProps> = ({
@@ -44,10 +45,13 @@ export const PayDebtModal: React.FC<PayDebtModalProps> = ({
   const [walletId, setWalletId] = useState<string>(wallets[0]?.id || '');
   const [affectWallet, setAffectWallet] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const submittingRef = React.useRef<boolean>(false);
+  const clientRequestIdRef = React.useRef<string | null>(null);
 
   const activeWallets = React.useMemo(() => {
     const personal = wallets.filter((w) => w.active);
-    if (userRole === 'OWNER') {
+    if (fundWalletId) {
       const hasFund = personal.some(
         (w) => w.type === 'Quỹ chung' || w.id === 'w-fund' || w.id === fundWalletId
       );
@@ -55,26 +59,34 @@ export const PayDebtModal: React.FC<PayDebtModalProps> = ({
         return [
           ...personal,
           {
-            id: fundWalletId || 'w-fund',
+            id: fundWalletId,
             name: 'Quỹ gia đình chung',
             type: 'Quỹ chung' as const,
             balance: fundBalance,
+            initialBalance: fundBalance,
+            ownerName: 'Gia đình',
             active: true,
-            owner: 'Gia đình',
           },
         ];
       }
     }
     return personal;
-  }, [wallets, userRole, fundBalance, fundWalletId]);
+  }, [wallets, fundBalance, fundWalletId]);
 
   useEffect(() => {
     if (debt) {
       setPayAmount(debt.remainingAmount.toLocaleString('vi-VN'));
       setNote('');
       setErrorMsg(null);
+      clientRequestIdRef.current = null;
+      setIsSubmitting(false);
+      submittingRef.current = false;
     }
   }, [debt]);
+
+  useEffect(() => {
+    clientRequestIdRef.current = null;
+  }, [payAmount, walletId, affectWallet, note]);
 
   useEffect(() => {
     if (visible && activeWallets.length > 0 && !activeWallets.some((w) => w.id === walletId)) {
@@ -94,7 +106,8 @@ export const PayDebtModal: React.FC<PayDebtModalProps> = ({
     setPayAmount(num.toLocaleString('vi-VN'));
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
+    if (submittingRef.current) return;
     setErrorMsg(null);
     const numAmount = parseFloat(payAmount.replace(/\D/g, '')) || 0;
     if (numAmount <= 0) {
@@ -119,15 +132,33 @@ export const PayDebtModal: React.FC<PayDebtModalProps> = ({
       }
     }
 
-    onSubmit({
-      debtId: debt.id,
-      amount: numAmount,
-      note: note.trim() || undefined,
-      walletId: walletId || undefined,
-      affectWallet,
-    });
+    if (!clientRequestIdRef.current) {
+      clientRequestIdRef.current = `debtpay_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    }
 
-    onClose();
+    submittingRef.current = true;
+    setIsSubmitting(true);
+    try {
+      const ok = await onSubmit({
+        debtId: debt.id,
+        amount: numAmount,
+        note: note.trim() || undefined,
+        walletId: walletId || undefined,
+        affectWallet,
+        clientRequestId: clientRequestIdRef.current,
+      });
+      if (ok === false) {
+        setErrorMsg('Thanh toán công nợ chưa thành công. Vui lòng thử lại.');
+        return;
+      }
+      clientRequestIdRef.current = null;
+      onClose();
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Thanh toán công nợ thất bại.');
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+    }
   };
 
   const isLend = debt.type === 'lend';
@@ -275,9 +306,10 @@ export const PayDebtModal: React.FC<PayDebtModalProps> = ({
                 </TouchableOpacity>
                 <TouchableOpacity
                   onPress={handleSubmit}
-                  style={[styles.submitBtn, { backgroundColor: isLend ? '#056839' : '#DC2626' }]}
+                  disabled={isSubmitting}
+                  style={[styles.submitBtn, { backgroundColor: isLend ? '#056839' : '#DC2626' }, isSubmitting && { opacity: 0.65 }]}
                 >
-                  <Text style={styles.submitBtnText}>Xác Nhận</Text>
+                  <Text style={styles.submitBtnText}>{isSubmitting ? 'Đang xử lý...' : 'Xác Nhận'}</Text>
                 </TouchableOpacity>
               </View>
             </View>

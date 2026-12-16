@@ -655,7 +655,17 @@ sqliteFallbackRouter.get('/transactions/:id', requireSqliteAuth, (req, res) => {
 });
 
 sqliteFallbackRouter.post('/transactions', requireSqliteAuth, (req, res) => {
-  const { account_id, category_id, category: category_name_field, category_name, amount, type, note, transaction_date } = req.body;
+  const {
+    account_id,
+    category_id,
+    category: category_name_field,
+    category_name,
+    amount,
+    type,
+    note,
+    transaction_date,
+    client_request_id,
+  } = req.body;
   if (!account_id || amount === undefined || amount === null || !type) {
     return res.status(400).json({ success: false, message: 'Thiếu thông tin giao dịch' });
   }
@@ -669,9 +679,51 @@ sqliteFallbackRouter.post('/transactions', requireSqliteAuth, (req, res) => {
   }
 
   const db = getSqliteDb();
+  const normalizedClientReqId =
+    typeof client_request_id === 'string' && client_request_id.trim() ? client_request_id.trim() : null;
+
+  if (normalizedClientReqId) {
+    const existingTx = db
+      .prepare(`SELECT * FROM transactions WHERE user_id = ? AND client_request_id = ?`)
+      .get(req.user.id, normalizedClientReqId);
+    if (existingTx) {
+      const acc = db.prepare(`SELECT * FROM accounts WHERE id = ?`).get(existingTx.account_id);
+      const prof = db.prepare(`SELECT display_name FROM profiles WHERE id = ?`).get(existingTx.user_id);
+      const cat = existingTx.category_id
+        ? db.prepare(`SELECT name FROM categories WHERE id = ?`).get(existingTx.category_id)
+        : null;
+      const bal = getSqliteAccountBalance(db, existingTx.account_id, acc?.initial_balance);
+      return res.status(200).json({
+        success: true,
+        deduplicated: true,
+        message: 'Giao dịch đã được ghi nhận trước đó.',
+        data: {
+          ...existingTx,
+          account_name: acc?.name || null,
+          account_household_id: acc?.household_id || null,
+          category_name: cat?.name || null,
+          user_name: prof?.display_name || null,
+          is_transfer: Boolean(existingTx.is_transfer),
+        },
+        balance: bal,
+        mode: 'sqlite_offline',
+      });
+    }
+  }
+
   const access = checkSqliteAccountAccess(db, req.user.id, account_id, true);
   if (!access.allowed || !access.account) {
     return res.status(403).json({ success: false, message: access.message || 'Không có quyền ghi giao dịch vào ví này.' });
+  }
+
+  if (type === 'expense') {
+    const currentBal = getSqliteAccountBalance(db, account_id, access.account.initial_balance);
+    if (currentBal < parsedAmount) {
+      return res.status(400).json({
+        success: false,
+        message: `Số dư ví "${access.account.name}" không đủ (${currentBal.toLocaleString('vi-VN')} đ).`,
+      });
+    }
   }
 
   const id = uuidv4();
@@ -701,8 +753,8 @@ sqliteFallbackRouter.post('/transactions', requireSqliteAuth, (req, res) => {
   const prof = db.prepare(`SELECT display_name FROM profiles WHERE id = ?`).get(req.user.id);
 
   db.prepare(`
-    INSERT INTO transactions (id, account_id, category_id, user_id, household_id, amount, type, note, transaction_date, is_transfer, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+    INSERT INTO transactions (id, account_id, category_id, user_id, household_id, amount, type, note, transaction_date, is_transfer, client_request_id, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
   `).run(
     id,
     account_id,
@@ -713,6 +765,7 @@ sqliteFallbackRouter.post('/transactions', requireSqliteAuth, (req, res) => {
     type,
     typeof note === 'string' ? note.trim() : '',
     now,
+    normalizedClientReqId,
     now
   );
 
@@ -770,13 +823,13 @@ sqliteFallbackRouter.delete('/transactions/:id', requireSqliteAuth, (req, res) =
 });
 
 sqliteFallbackRouter.post('/transactions/transfer', requireSqliteAuth, (req, res) => {
-  const { from_account_id, to_account_id, amount, fee = 0, note, transfer_date } = req.body;
+  const { from_account_id, to_account_id, amount, fee = 0, note, transfer_date, client_request_id } = req.body;
   if (!from_account_id || !to_account_id || amount === undefined || amount === null) {
     return res.status(400).json({ success: false, message: 'Thiếu thông tin chuyển tiền' });
   }
   const parsedAmount = Number(amount);
   const parsedFee = Number(fee) || 0;
-  if (isNaN(parsedAmount) || parsedAmount <= 0) {
+  if (isNaN(parsedAmount) || parsedAmount <= 0 || parsedFee < 0) {
     return res.status(400).json({ success: false, message: 'Số tiền chuyển phải là số dương lớn hơn 0.' });
   }
   if (from_account_id === to_account_id) {
@@ -784,10 +837,44 @@ sqliteFallbackRouter.post('/transactions/transfer', requireSqliteAuth, (req, res
   }
 
   const db = getSqliteDb();
+  const normalizedClientReqId =
+    typeof client_request_id === 'string' && client_request_id.trim() ? client_request_id.trim() : null;
+
+  if (normalizedClientReqId) {
+    const existingTransfer = db
+      .prepare(`SELECT * FROM transaction_transfers WHERE user_id = ? AND client_request_id = ?`)
+      .get(req.user.id, normalizedClientReqId);
+    if (existingTransfer) {
+      const fromAcc = db.prepare(`SELECT initial_balance FROM accounts WHERE id = ?`).get(existingTransfer.from_account_id);
+      const toAcc = db.prepare(`SELECT initial_balance FROM accounts WHERE id = ?`).get(existingTransfer.to_account_id);
+      return res.status(200).json({
+        success: true,
+        deduplicated: true,
+        message: 'Giao dịch chuyển tiền đã được ghi nhận trước đó.',
+        data: existingTransfer,
+        balances: {
+          from_account_id: existingTransfer.from_account_id,
+          from_balance: getSqliteAccountBalance(db, existingTransfer.from_account_id, fromAcc?.initial_balance),
+          to_account_id: existingTransfer.to_account_id,
+          to_balance: getSqliteAccountBalance(db, existingTransfer.to_account_id, toAcc?.initial_balance),
+        },
+        mode: 'sqlite_offline',
+      });
+    }
+  }
+
   const fromAccess = checkSqliteAccountAccess(db, req.user.id, from_account_id, true);
   const toAccess = checkSqliteAccountAccess(db, req.user.id, to_account_id, true);
   if (!fromAccess.allowed || !toAccess.allowed) {
     return res.status(403).json({ success: false, message: 'Bạn không có quyền chuyển tiền trên một trong hai ví tiền này.' });
+  }
+
+  const currentFromBal = getSqliteAccountBalance(db, from_account_id, fromAccess.account.initial_balance);
+  if (currentFromBal < parsedAmount + parsedFee) {
+    return res.status(400).json({
+      success: false,
+      message: `Số dư ví nguồn "${fromAccess.account.name}" không đủ (${currentFromBal.toLocaleString('vi-VN')} đ).`,
+    });
   }
 
   const now = transfer_date ? new Date(transfer_date).toISOString() : new Date().toISOString();
@@ -830,9 +917,20 @@ sqliteFallbackRouter.post('/transactions/transfer', requireSqliteAuth, (req, res
 
     // 3. Ghi nhận bảng transfer
     db.prepare(`
-      INSERT INTO transaction_transfers (id, from_account_id, to_account_id, amount, fee, user_id, note, transfer_date, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(transferId, from_account_id, to_account_id, parsedAmount, parsedFee, req.user.id, note || '', now, now);
+      INSERT INTO transaction_transfers (id, from_account_id, to_account_id, amount, fee, user_id, note, client_request_id, transfer_date, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      transferId,
+      from_account_id,
+      to_account_id,
+      parsedAmount,
+      parsedFee,
+      req.user.id,
+      note || '',
+      normalizedClientReqId,
+      now,
+      now
+    );
   });
 
   tx();
@@ -844,6 +942,7 @@ sqliteFallbackRouter.post('/transactions/transfer', requireSqliteAuth, (req, res
     success: true,
     message: 'Chuyển tiền thành công (Đã ghi vào CSDL SQLite Cục bộ)',
     mode: 'sqlite_offline',
+    data: { id: transferId, from_account_id, to_account_id, amount: parsedAmount, fee: parsedFee },
     balances: {
       from_account_id,
       from_balance,
@@ -856,10 +955,51 @@ sqliteFallbackRouter.post('/transactions/transfer', requireSqliteAuth, (req, res
 // ==========================================
 // 4. CATEGORIES (SQLITE)
 // ==========================================
-sqliteFallbackRouter.get('/categories', (req, res) => {
+sqliteFallbackRouter.get('/categories', requireSqliteAuth, (req, res) => {
   const db = getSqliteDb();
-  const categories = db.prepare('SELECT * FROM categories ORDER BY name ASC').all();
+  const categories = db
+    .prepare(`SELECT * FROM categories WHERE is_default = 1 OR owner_user_id = ? ORDER BY is_default ASC, name ASC`)
+    .all(req.user.id);
   return res.json({ success: true, data: categories, mode: 'sqlite_offline' });
+});
+
+sqliteFallbackRouter.put('/categories/budget', requireSqliteAuth, (req, res) => {
+  const { category, limit } = req.body;
+  if (!category || typeof category !== 'string' || !category.trim()) {
+    return res.status(400).json({ success: false, message: 'Tên danh mục không được để trống.' });
+  }
+  const parsedLimit = Number(limit);
+  if (isNaN(parsedLimit) || parsedLimit <= 0) {
+    return res.status(400).json({ success: false, message: 'Hạn mức chi tiêu phải lớn hơn 0.' });
+  }
+
+  const db = getSqliteDb();
+  const catName = category.trim();
+  let existing = db
+    .prepare(`SELECT * FROM categories WHERE owner_user_id = ? AND lower(name) = lower(?)`)
+    .get(req.user.id, catName);
+
+  if (existing) {
+    db.prepare(`UPDATE categories SET monthly_budget = ? WHERE id = ?`).run(parsedLimit, existing.id);
+    existing = { ...existing, monthly_budget: parsedLimit };
+  } else {
+    const id = uuidv4();
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO categories (id, owner_user_id, household_id, name, type, icon, color, is_default, monthly_budget, created_at)
+      VALUES (?, ?, NULL, ?, 'expense', 'tag', '#f59e0b', 0, ?, ?)
+    `).run(id, req.user.id, catName, parsedLimit, now);
+    existing = {
+      id,
+      owner_user_id: req.user.id,
+      name: catName,
+      type: 'expense',
+      monthly_budget: parsedLimit,
+      created_at: now,
+    };
+  }
+
+  return res.json({ success: true, message: 'Đã lưu hạn mức chi tiêu.', data: existing, mode: 'sqlite_offline' });
 });
 
 // ==========================================
@@ -910,30 +1050,292 @@ sqliteFallbackRouter.patch('/tasks/:id/toggle', requireSqliteAuth, (req, res) =>
 // ==========================================
 sqliteFallbackRouter.get('/debts', requireSqliteAuth, (req, res) => {
   const db = getSqliteDb();
-  const debts = db.prepare('SELECT * FROM debts WHERE user_id = ? ORDER BY created_at DESC').all(req.user.id);
+  const { type, status } = req.query;
+  const conds = ['d.user_id = ?'];
+  const params = [req.user.id];
+
+  if (type && ['lend', 'borrow'].includes(type)) {
+    conds.push('d.type = ?');
+    params.push(type);
+  }
+  if (status && ['pending', 'partial', 'completed'].includes(status)) {
+    conds.push('d.status = ?');
+    params.push(status);
+  }
+
+  const debts = db.prepare(`
+    SELECT d.*, a.name as wallet_name
+    FROM debts d
+    LEFT JOIN accounts a ON d.wallet_id = a.id
+    WHERE ${conds.join(' AND ')}
+    ORDER BY d.created_at DESC
+  `).all(...params);
+
   const mapped = debts.map((d) => ({
     ...d,
+    remaining_amount: Math.max(0, Number(d.amount) - Number(d.paid_amount || 0)),
     payments: JSON.parse(d.payments_json || '[]'),
   }));
   return res.json({ success: true, data: mapped, mode: 'sqlite_offline' });
 });
 
 sqliteFallbackRouter.post('/debts', requireSqliteAuth, (req, res) => {
-  const { type, person_name, phone_number, amount, due_date, note, wallet_id } = req.body;
+  const { type, person_name, phone_number, amount, start_date, due_date, note, wallet_id, affect_wallet } = req.body;
+  if (!type || !['lend', 'borrow'].includes(type)) {
+    return res.status(400).json({ success: false, message: 'Loại công nợ không hợp lệ (lend hoặc borrow).' });
+  }
+  if (!person_name || !String(person_name).trim()) {
+    return res.status(400).json({ success: false, message: 'Tên người liên quan không được để trống.' });
+  }
+  const parsedAmount = Number(amount);
+  if (isNaN(parsedAmount) || parsedAmount <= 0) {
+    return res.status(400).json({ success: false, message: 'Số tiền công nợ phải lớn hơn 0.' });
+  }
+
   const db = getSqliteDb();
+  let walletAccess = null;
+  if (wallet_id) {
+    walletAccess = checkSqliteAccountAccess(db, req.user.id, wallet_id, true);
+    if (!walletAccess.allowed) {
+      return res.status(403).json({ success: false, message: walletAccess.message });
+    }
+    if (affect_wallet && type === 'lend') {
+      const bal = getSqliteAccountBalance(db, wallet_id, walletAccess.account.initial_balance);
+      if (bal < parsedAmount) {
+        return res.status(400).json({
+          success: false,
+          message: `Số dư ví "${walletAccess.account.name}" không đủ để cho vay (${bal.toLocaleString('vi-VN')} đ).`,
+        });
+      }
+    }
+  }
+
   const id = uuidv4();
   const now = new Date().toISOString();
+  const startIso = start_date && !isNaN(new Date(start_date).getTime()) ? new Date(start_date).toISOString() : now;
+  const dueIso = due_date && !isNaN(new Date(due_date).getTime()) ? new Date(due_date).toISOString() : null;
+  const trimmedName = String(person_name).trim();
+  const trimmedNote = note ? String(note).trim() : '';
 
-  db.prepare(`
-    INSERT INTO debts (id, user_id, type, person_name, phone_number, amount, paid_amount, start_date, due_date, note, status, wallet_id, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'pending', ?, ?)
-  `).run(id, req.user.id, type, person_name, phone_number || null, Number(amount), now, due_date || null, note || null, wallet_id || null, now);
+  const tx = db.transaction(() => {
+    db.prepare(`
+      INSERT INTO debts (id, user_id, type, person_name, phone_number, amount, paid_amount, start_date, due_date, note, status, wallet_id, payments_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'pending', ?, '[]', ?)
+    `).run(id, req.user.id, type, trimmedName, phone_number ? String(phone_number).trim() : '', parsedAmount, startIso, dueIso, trimmedNote, wallet_id || null, now);
+
+    if (affect_wallet && wallet_id && walletAccess?.account) {
+      db.prepare(`
+        INSERT INTO transactions (id, account_id, user_id, household_id, amount, type, note, transaction_date, is_transfer, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+      `).run(
+        uuidv4(),
+        wallet_id,
+        req.user.id,
+        walletAccess.account.household_id || null,
+        parsedAmount,
+        type === 'lend' ? 'expense' : 'income',
+        type === 'lend'
+          ? `Cho ${trimmedName} vay tiền: ${trimmedNote}`.trim()
+          : `Vay tiền từ ${trimmedName}: ${trimmedNote}`.trim(),
+        startIso,
+        now
+      );
+    }
+  });
+  tx();
 
   return res.status(201).json({
     success: true,
-    data: { id, type, person_name, amount },
+    message: 'Tạo khoản công nợ thành công.',
+    data: {
+      id,
+      user_id: req.user.id,
+      type,
+      person_name: trimmedName,
+      phone_number: phone_number ? String(phone_number).trim() : '',
+      amount: parsedAmount,
+      paid_amount: 0,
+      remaining_amount: parsedAmount,
+      start_date: startIso,
+      due_date: dueIso,
+      note: trimmedNote,
+      status: 'pending',
+      wallet_id: wallet_id || null,
+      wallet_name: walletAccess?.account?.name || null,
+      payments: [],
+      created_at: now,
+    },
     mode: 'sqlite_offline',
   });
+});
+
+sqliteFallbackRouter.post('/debts/:id/pay', requireSqliteAuth, (req, res) => {
+  const { amount, note, wallet_id, affect_wallet, client_request_id } = req.body;
+  const db = getSqliteDb();
+  const debt = db.prepare(`SELECT * FROM debts WHERE id = ? AND user_id = ?`).get(req.params.id, req.user.id);
+  if (!debt) {
+    return res.status(404).json({ success: false, message: 'Không tìm thấy khoản công nợ.' });
+  }
+
+  const existingPayments = JSON.parse(debt.payments_json || '[]');
+  const normalizedReqId =
+    typeof client_request_id === 'string' && client_request_id.trim() ? client_request_id.trim() : null;
+
+  if (normalizedReqId && existingPayments.some((p) => p.client_request_id === normalizedReqId)) {
+    return res.status(200).json({
+      success: true,
+      deduplicated: true,
+      message: 'Thanh toán công nợ đã được ghi nhận trước đó.',
+      data: {
+        ...debt,
+        remaining_amount: Math.max(0, Number(debt.amount) - Number(debt.paid_amount || 0)),
+        payments: existingPayments,
+      },
+      mode: 'sqlite_offline',
+    });
+  }
+
+  const payAmount = Number(amount);
+  if (isNaN(payAmount) || payAmount <= 0) {
+    return res.status(400).json({ success: false, message: 'Số tiền thanh toán phải lớn hơn 0.' });
+  }
+
+  const remaining = Number(debt.amount) - Number(debt.paid_amount || 0);
+  if (remaining <= 0) {
+    return res.status(409).json({ success: false, message: 'Khoản công nợ này đã được thanh toán hoàn tất trước đó.' });
+  }
+  if (payAmount > remaining) {
+    return res.status(400).json({
+      success: false,
+      message: `Số tiền thanh toán (${payAmount.toLocaleString('vi-VN')} đ) vượt quá số tiền còn lại (${remaining.toLocaleString('vi-VN')} đ).`,
+    });
+  }
+
+  let walletAccess = null;
+  if (affect_wallet && wallet_id) {
+    walletAccess = checkSqliteAccountAccess(db, req.user.id, wallet_id, true);
+    if (!walletAccess.allowed) {
+      return res.status(403).json({ success: false, message: walletAccess.message });
+    }
+    if (debt.type === 'borrow') {
+      const bal = getSqliteAccountBalance(db, wallet_id, walletAccess.account.initial_balance);
+      if (bal < payAmount) {
+        return res.status(400).json({
+          success: false,
+          message: `Số dư ví "${walletAccess.account.name}" không đủ để trả nợ (${bal.toLocaleString('vi-VN')} đ).`,
+        });
+      }
+    }
+  }
+
+  const now = new Date().toISOString();
+  const paymentRecord = {
+    id: uuidv4(),
+    amount: payAmount,
+    date: now,
+    note: note ? String(note).trim() : '',
+    wallet_id: wallet_id || null,
+    client_request_id: normalizedReqId,
+  };
+  const nextPayments = [...existingPayments, paymentRecord];
+  const nextPaid = Number(debt.paid_amount || 0) + payAmount;
+  const nextStatus = nextPaid >= Number(debt.amount) ? 'completed' : 'partial';
+
+  const tx = db.transaction(() => {
+    db.prepare(`
+      UPDATE debts SET paid_amount = ?, status = ?, payments_json = ?, updated_at = ? WHERE id = ? AND user_id = ?
+    `).run(nextPaid, nextStatus, JSON.stringify(nextPayments), now, debt.id, req.user.id);
+
+    if (affect_wallet && wallet_id && walletAccess?.account) {
+      db.prepare(`
+        INSERT INTO transactions (id, account_id, user_id, household_id, amount, type, note, transaction_date, is_transfer, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+      `).run(
+        uuidv4(),
+        wallet_id,
+        req.user.id,
+        walletAccess.account.household_id || null,
+        payAmount,
+        debt.type === 'lend' ? 'income' : 'expense',
+        debt.type === 'lend'
+          ? `Thu nợ từ ${debt.person_name}: ${note || ''}`.trim()
+          : `Trả nợ cho ${debt.person_name}: ${note || ''}`.trim(),
+        now,
+        now
+      );
+    }
+  });
+  tx();
+
+  return res.json({
+    success: true,
+    message: nextStatus === 'completed' ? 'Khoản nợ đã được thanh toán toàn bộ!' : 'Ghi nhận thanh toán thành công.',
+    data: {
+      ...debt,
+      paid_amount: nextPaid,
+      status: nextStatus,
+      remaining_amount: Math.max(0, Number(debt.amount) - nextPaid),
+      payments: nextPayments,
+    },
+    mode: 'sqlite_offline',
+  });
+});
+
+sqliteFallbackRouter.put('/debts/:id', requireSqliteAuth, (req, res) => {
+  const { person_name, phone_number, amount, due_date, note } = req.body;
+  const db = getSqliteDb();
+  const debt = db.prepare(`SELECT * FROM debts WHERE id = ? AND user_id = ?`).get(req.params.id, req.user.id);
+  if (!debt) {
+    return res.status(404).json({ success: false, message: 'Không tìm thấy khoản công nợ.' });
+  }
+
+  const nextName = person_name ? String(person_name).trim() : debt.person_name;
+  const nextPhone = phone_number !== undefined ? String(phone_number).trim() : debt.phone_number;
+  const nextNote = note !== undefined ? String(note).trim() : debt.note;
+  const nextDue = due_date !== undefined ? (due_date ? new Date(due_date).toISOString() : null) : debt.due_date;
+  let nextAmount = Number(debt.amount);
+  let nextStatus = debt.status;
+  const paidAmount = Number(debt.paid_amount || 0);
+
+  if (amount !== undefined) {
+    const parsedAmount = Number(amount);
+    if (parsedAmount > 0 && parsedAmount >= paidAmount) {
+      nextAmount = parsedAmount;
+      nextStatus = paidAmount >= nextAmount ? 'completed' : paidAmount > 0 ? 'partial' : 'pending';
+    }
+  }
+
+  const now = new Date().toISOString();
+  db.prepare(`
+    UPDATE debts SET person_name = ?, phone_number = ?, amount = ?, due_date = ?, note = ?, status = ?, updated_at = ?
+    WHERE id = ? AND user_id = ?
+  `).run(nextName, nextPhone, nextAmount, nextDue, nextNote, nextStatus, now, debt.id, req.user.id);
+
+  return res.json({
+    success: true,
+    message: 'Cập nhật công nợ thành công.',
+    data: {
+      ...debt,
+      person_name: nextName,
+      phone_number: nextPhone,
+      amount: nextAmount,
+      due_date: nextDue,
+      note: nextNote,
+      status: nextStatus,
+      remaining_amount: Math.max(0, nextAmount - paidAmount),
+      payments: JSON.parse(debt.payments_json || '[]'),
+    },
+    mode: 'sqlite_offline',
+  });
+});
+
+sqliteFallbackRouter.delete('/debts/:id', requireSqliteAuth, (req, res) => {
+  const db = getSqliteDb();
+  const info = db.prepare(`DELETE FROM debts WHERE id = ? AND user_id = ?`).run(req.params.id, req.user.id);
+  if (info.changes === 0) {
+    return res.status(404).json({ success: false, message: 'Không tìm thấy khoản công nợ.' });
+  }
+  return res.json({ success: true, message: 'Đã xóa khoản công nợ thành công.', mode: 'sqlite_offline' });
 });
 
 // ==========================================
