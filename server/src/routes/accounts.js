@@ -215,6 +215,44 @@ router.get('/', requireAuth, async (req, res, next) => {
   }
 });
 
+// Helper: Kiểm tra quyền truy cập/chỉnh sửa ví (cá nhân hoặc thành viên gia đình)
+const checkAccountAccess = async (userId, account, requireWrite = false) => {
+  if (!account) return { allowed: false, message: 'Không tìm thấy ví tiền.' };
+
+  if (account.owner_user_id) {
+    if (account.owner_user_id !== userId) {
+      return {
+        allowed: false,
+        message: 'Bạn không có quyền truy cập ví cá nhân của người khác.',
+      };
+    }
+    return { allowed: true };
+  }
+
+  if (account.household_id) {
+    const member = await HouseholdMember.findOne({
+      household_id: account.household_id,
+      user_id: userId,
+      status: 'active',
+    });
+    if (!member) {
+      return {
+        allowed: false,
+        message: 'Bạn không phải thành viên của gia đình sở hữu ví này.',
+      };
+    }
+    if (requireWrite && member.role === 'viewer') {
+      return {
+        allowed: false,
+        message: 'Tài khoản chỉ xem không có quyền chỉnh sửa quỹ gia đình.',
+      };
+    }
+    return { allowed: true };
+  }
+
+  return { allowed: false, message: 'Bạn không có quyền thao tác trên ví này.' };
+};
+
 // @route   GET /api/accounts/:id
 // @desc    Lấy chi tiết một ví tiền
 router.get('/:id', requireAuth, async (req, res, next) => {
@@ -227,7 +265,15 @@ router.get('/:id', requireAuth, async (req, res, next) => {
       });
     }
 
-    const balance = await getAccountBalance(account.id, account.initial_balance);
+    const access = await checkAccountAccess(req.user.id, account, false);
+    if (!access.allowed) {
+      return res.status(403).json({
+        success: false,
+        message: access.message,
+      });
+    }
+
+    const balance = await getAccountBalance(account.id, account.initial_balance, account.household_id);
     const recentTransactions = await Transaction.find({ account_id: account.id })
       .sort({ transaction_date: -1 })
       .limit(10);
@@ -315,11 +361,12 @@ router.put('/:id', requireAuth, async (req, res, next) => {
       });
     }
 
-    // Kiểm tra quyền: Chủ ví cá nhân hoặc thành viên gia đình
-    if (account.owner_user_id && account.owner_user_id !== req.user.id) {
+    // Kiểm tra quyền: Chủ ví cá nhân hoặc thành viên gia đình có quyền ghi
+    const access = await checkAccountAccess(req.user.id, account, true);
+    if (!access.allowed) {
       return res.status(403).json({
         success: false,
-        message: 'Bạn không có quyền sửa ví cá nhân của người khác.',
+        message: access.message,
       });
     }
 
@@ -358,10 +405,11 @@ router.delete('/:id', requireAuth, async (req, res, next) => {
       });
     }
 
-    if (account.owner_user_id && account.owner_user_id !== req.user.id) {
+    const access = await checkAccountAccess(req.user.id, account, true);
+    if (!access.allowed) {
       return res.status(403).json({
         success: false,
-        message: 'Bạn không có quyền thao tác trên ví này.',
+        message: access.message,
       });
     }
 

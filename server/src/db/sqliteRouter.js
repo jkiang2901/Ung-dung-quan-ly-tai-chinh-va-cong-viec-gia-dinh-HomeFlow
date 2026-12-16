@@ -93,6 +93,22 @@ sqliteFallbackRouter.post('/auth/register', (req, res) => {
     VALUES (?, ?, ?, ?, ?)
   `).run(id, email.toLowerCase().trim(), password_hash, display_name.trim(), now);
 
+  const hhId = uuidv4();
+  db.prepare(`
+    INSERT INTO households (id, name, created_by, currency, created_at)
+    VALUES (?, ?, ?, 'VND', ?)
+  `).run(hhId, `Gia đình của ${display_name.trim()}`, id, now);
+
+  db.prepare(`
+    INSERT INTO household_members (id, household_id, user_id, role, status, joined_at, created_at)
+    VALUES (?, ?, ?, 'owner', 'active', ?, ?)
+  `).run(uuidv4(), hhId, id, now, now);
+
+  db.prepare(`
+    INSERT INTO accounts (id, owner_user_id, household_id, name, type, initial_balance, currency, is_archived, created_at)
+    VALUES (?, NULL, ?, 'Quỹ gia đình chung', 'bank', 0, 'VND', 0, ?)
+  `).run(uuidv4(), hhId, now);
+
   const token = generateToken(id, email);
   return res.status(201).json({
     success: true,
@@ -404,13 +420,49 @@ sqliteFallbackRouter.post('/debts', requireSqliteAuth, (req, res) => {
 // ==========================================
 // 7. HOUSEHOLDS / GIA ĐÌNH (SQLITE)
 // ==========================================
+const sqliteInvitationFailure = (inv, db) => {
+  if (!inv) return { status: 404, message: 'Lời mời không hợp lệ hoặc đã hết hiệu lực.' };
+  if (inv.status === 'cancelled') return { status: 410, message: 'Lời mời đã bị thu hồi.' };
+  if (inv.status === 'rejected') return { status: 410, message: 'Lời mời đã bị từ chối.' };
+  if (inv.status === 'accepted') return { status: 409, message: 'Lời mời này đã được chấp nhận trước đó.' };
+  const expired = inv.expires_at && new Date(inv.expires_at).getTime() < Date.now();
+  if (inv.status === 'expired' || expired) {
+    if (inv.status !== 'expired' && db) {
+      db.prepare(`UPDATE household_invitations SET status = 'expired', updated_at = ? WHERE id = ?`).run(new Date().toISOString(), inv.id);
+    }
+    return { status: 410, message: 'Lời mời đã hết hạn.' };
+  }
+  if (inv.status !== 'pending') return { status: 404, message: 'Lời mời không hợp lệ hoặc đã hết hiệu lực.' };
+  return null;
+};
+
+const sqliteRoleLabel = (role) =>
+  role === 'admin'
+    ? 'Quản trị viên'
+    : role === 'viewer'
+    ? 'Trẻ Em (Chỉ xem)'
+    : 'Thành Viên Gia Đình';
+
+const sqliteInviteeMismatch = (inv, user) => {
+  const invitedEmail = (inv.email || '').toLowerCase().trim();
+  if (!invitedEmail) return null;
+  if ((user?.email || '').toLowerCase().trim() !== invitedEmail) {
+    return {
+      status: 403,
+      message: `Lời mời này được gửi cho email ${invitedEmail}. Vui lòng đăng nhập đúng tài khoản đó để tham gia.`,
+    };
+  }
+  return null;
+};
+
 sqliteFallbackRouter.get('/households', requireSqliteAuth, (req, res) => {
   const db = getSqliteDb();
   const households = db.prepare(`
-    SELECT h.*, m.role as my_role, m.status
+    SELECT h.*, m.role as my_role, m.status, m.joined_at
     FROM households h
     JOIN household_members m ON h.id = m.household_id
     WHERE m.user_id = ? AND m.status = 'active'
+    ORDER BY m.joined_at DESC
   `).all(req.user.id);
 
   return res.json({ success: true, data: households, mode: 'sqlite_offline' });
@@ -419,6 +471,17 @@ sqliteFallbackRouter.get('/households', requireSqliteAuth, (req, res) => {
 sqliteFallbackRouter.get('/households/:id/members', requireSqliteAuth, (req, res) => {
   const db = getSqliteDb();
   let householdId = req.params.id;
+
+  const isMember = db.prepare(`
+    SELECT id FROM household_members WHERE household_id = ? AND user_id = ? AND status = 'active'
+  `).get(householdId, req.user.id);
+
+  if (!isMember) {
+    return res.status(403).json({
+      success: false,
+      message: 'Bạn không phải là thành viên của gia đình này.',
+    });
+  }
 
   // Lấy các thành viên trong household
   const members = db.prepare(`
@@ -436,6 +499,18 @@ sqliteFallbackRouter.post('/households/:id/invitations', requireSqliteAuth, (req
   let householdId = req.params.id;
   const { invited_email, role = 'member' } = req.body;
 
+  let targetEmail = '';
+  if (invited_email && typeof invited_email === 'string') {
+    targetEmail = invited_email.toLowerCase().trim();
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(targetEmail)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Vui lòng cung cấp email hợp lệ.',
+      });
+    }
+  }
+
   let myMembership = db.prepare(`
     SELECT * FROM household_members WHERE household_id = ? AND user_id = ? AND status = 'active'
   `).get(householdId, req.user.id);
@@ -452,10 +527,48 @@ sqliteFallbackRouter.post('/households/:id/invitations', requireSqliteAuth, (req
   if (!myMembership || !['owner', 'admin'].includes(myMembership.role)) {
     return res.status(403).json({
       success: false,
-      message: 'Chỉ có chủ hộ hoặc quản trị viên mới có quyền gửi lời mời.',
+      message: 'Chỉ có chủ hộ (owner) hoặc quản trị viên (admin) mới có quyền gửi lời mời.',
     });
   }
 
+  if (targetEmail) {
+    if (targetEmail === (req.user.email || '').toLowerCase().trim()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Bạn không thể tự gửi lời mời cho chính mình.',
+      });
+    }
+
+    const targetProfile = db.prepare(`SELECT id FROM profiles WHERE lower(email) = ?`).get(targetEmail);
+    if (targetProfile) {
+      const alreadyMember = db.prepare(`
+        SELECT id FROM household_members WHERE household_id = ? AND user_id = ? AND status = 'active'
+      `).get(householdId, targetProfile.id);
+      if (alreadyMember) {
+        return res.status(409).json({
+          success: false,
+          message: 'Email này đã là thành viên trong gia đình hiện tại.',
+        });
+      }
+    }
+
+    const duplicate = db.prepare(`
+      SELECT * FROM household_invitations WHERE household_id = ? AND lower(email) = ? AND status = 'pending'
+    `).get(householdId, targetEmail);
+    if (duplicate) {
+      if (duplicate.expires_at && new Date(duplicate.expires_at).getTime() < Date.now()) {
+        db.prepare(`UPDATE household_invitations SET status = 'expired', updated_at = ? WHERE id = ?`)
+          .run(new Date().toISOString(), duplicate.id);
+      } else {
+        return res.status(409).json({
+          success: false,
+          message: 'Đã có lời mời đang chờ phản hồi cho email này.',
+        });
+      }
+    }
+  }
+
+  const assignedRole = ['admin', 'viewer'].includes(role) ? role : 'member';
   const token = uuidv4().replace(/-/g, '');
   const id = uuidv4();
   const now = new Date().toISOString();
@@ -464,15 +577,70 @@ sqliteFallbackRouter.post('/households/:id/invitations', requireSqliteAuth, (req
   db.prepare(`
     INSERT INTO household_invitations (id, household_id, invited_by_user_id, email, role, invite_code, status, expires_at, created_at)
     VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)
-  `).run(id, householdId, req.user.id, invited_email || '', role, token, expiresAt, now);
+  `).run(id, householdId, req.user.id, targetEmail, assignedRole, token, expiresAt, now);
 
   return res.status(201).json({
     success: true,
-    message: 'Đã tạo đường link mời thành công.',
+    message: targetEmail ? 'Đã gửi lời mời thành công.' : 'Đã tạo đường link mời thành công.',
     invite_token: token,
-    data: { id, household_id: householdId, role, expires_at: expiresAt },
+    data: {
+      id,
+      household_id: householdId,
+      invited_email: targetEmail,
+      invited_by: req.user.id,
+      role: assignedRole,
+      status: 'pending',
+      expires_at: expiresAt,
+      created_at: now,
+    },
     mode: 'sqlite_offline',
   });
+});
+
+sqliteFallbackRouter.get('/households/invitations/mine', requireSqliteAuth, (req, res) => {
+  const db = getSqliteDb();
+  const userEmail = (req.user.email || '').toLowerCase().trim();
+  const memberships = db.prepare(`
+    SELECT household_id FROM household_members WHERE user_id = ? AND status = 'active'
+  `).all(req.user.id);
+  const joinedHouseholdIds = new Set(memberships.map((m) => m.household_id));
+
+  const rows = db.prepare(`
+    SELECT i.*, h.name as household_name, h.currency, p.display_name as inviter_name
+    FROM household_invitations i
+    LEFT JOIN households h ON i.household_id = h.id
+    LEFT JOIN profiles p ON i.invited_by_user_id = p.id
+    WHERE lower(i.email) = ? AND i.status = 'pending'
+    ORDER BY i.created_at DESC
+  `).all(userEmail);
+
+  const visible = [];
+  for (const inv of rows) {
+    if (joinedHouseholdIds.has(inv.household_id)) continue;
+    if (inv.expires_at && new Date(inv.expires_at).getTime() < Date.now()) {
+      db.prepare(`UPDATE household_invitations SET status = 'expired', updated_at = ? WHERE id = ?`)
+        .run(new Date().toISOString(), inv.id);
+      continue;
+    }
+    const membersCount = db.prepare(`
+      SELECT COUNT(*) as count FROM household_members WHERE household_id = ? AND status = 'active'
+    `).get(inv.household_id)?.count || 1;
+    visible.push({
+      invitation_id: inv.id,
+      household_id: inv.household_id,
+      household_name: inv.household_name || 'Gia đình',
+      currency: inv.currency || 'VND',
+      members_count: membersCount,
+      invited_by_name: inv.inviter_name || 'Chủ hộ',
+      invited_email: inv.email || '',
+      role: inv.role,
+      role_label: sqliteRoleLabel(inv.role),
+      expires_at: inv.expires_at,
+      created_at: inv.created_at,
+    });
+  }
+
+  return res.json({ success: true, data: visible, mode: 'sqlite_offline' });
 });
 
 sqliteFallbackRouter.get('/households/invitations/:token/info', (req, res) => {
@@ -484,11 +652,12 @@ sqliteFallbackRouter.get('/households/invitations/:token/info', (req, res) => {
     FROM household_invitations i
     LEFT JOIN households h ON i.household_id = h.id
     LEFT JOIN profiles p ON i.invited_by_user_id = p.id
-    WHERE i.invite_code = ? AND i.status = 'pending'
+    WHERE i.invite_code = ?
   `).get(token);
 
-  if (!inv) {
-    return res.status(404).json({ success: false, message: 'Lời mời không hợp lệ hoặc đã hết hiệu lực.' });
+  const failure = sqliteInvitationFailure(inv, db);
+  if (failure) {
+    return res.status(failure.status).json({ success: false, message: failure.message });
   }
 
   const membersCount = db.prepare(`
@@ -506,12 +675,7 @@ sqliteFallbackRouter.get('/households/invitations/:token/info', (req, res) => {
       invited_by_name: inv.inviter_name || 'Chủ hộ',
       invited_email: inv.email || '',
       role: inv.role,
-      role_label:
-        inv.role === 'admin'
-          ? 'Quản trị viên'
-          : inv.role === 'viewer'
-          ? 'Trẻ Em (Chỉ xem)'
-          : 'Thành Viên Gia Đình',
+      role_label: sqliteRoleLabel(inv.role),
       expires_at: inv.expires_at,
       created_at: inv.created_at,
     },
@@ -521,15 +685,23 @@ sqliteFallbackRouter.get('/households/invitations/:token/info', (req, res) => {
 
 sqliteFallbackRouter.post('/households/invitations/accept', requireSqliteAuth, (req, res) => {
   const db = getSqliteDb();
-  const { token } = req.body;
-  if (!token) return res.status(400).json({ success: false, message: 'Thiếu token' });
+  const { token, invitation_id } = req.body;
+  if (!token && !invitation_id) {
+    return res.status(400).json({ success: false, message: 'Vui lòng cung cấp token lời mời.' });
+  }
 
-  const inv = db.prepare(`
-    SELECT * FROM household_invitations WHERE invite_code = ? AND status = 'pending'
-  `).get(token);
+  const inv = invitation_id
+    ? db.prepare(`SELECT * FROM household_invitations WHERE id = ?`).get(invitation_id)
+    : db.prepare(`SELECT * FROM household_invitations WHERE invite_code = ?`).get(token);
 
-  if (!inv) {
-    return res.status(404).json({ success: false, message: 'Lời mời không hợp lệ hoặc đã được sử dụng.' });
+  const failure = sqliteInvitationFailure(inv, db);
+  if (failure) {
+    return res.status(failure.status).json({ success: false, message: failure.message });
+  }
+
+  const mismatch = sqliteInviteeMismatch(inv, req.user);
+  if (mismatch) {
+    return res.status(mismatch.status).json({ success: false, message: mismatch.message });
   }
 
   const existing = db.prepare(`
@@ -561,5 +733,104 @@ sqliteFallbackRouter.post('/households/invitations/accept', requireSqliteAuth, (
     household_id: inv.household_id,
     mode: 'sqlite_offline',
   });
+});
+
+sqliteFallbackRouter.post('/households/invitations/reject', requireSqliteAuth, (req, res) => {
+  const db = getSqliteDb();
+  const { token, invitation_id } = req.body;
+  if (!token && !invitation_id) {
+    return res.status(400).json({ success: false, message: 'Vui lòng cung cấp lời mời cần từ chối.' });
+  }
+
+  const inv = invitation_id
+    ? db.prepare(`SELECT * FROM household_invitations WHERE id = ?`).get(invitation_id)
+    : db.prepare(`SELECT * FROM household_invitations WHERE invite_code = ?`).get(token);
+
+  const failure = sqliteInvitationFailure(inv, db);
+  if (failure) {
+    return res.status(failure.status).json({ success: false, message: failure.message });
+  }
+
+  const invitedEmail = (inv.email || '').toLowerCase().trim();
+  if (!invitedEmail) {
+    return res.status(400).json({
+      success: false,
+      message: 'Lời mời qua liên kết chỉ cần đóng hộp thoại.',
+    });
+  }
+  if (invitedEmail !== (req.user.email || '').toLowerCase().trim()) {
+    return res.status(403).json({
+      success: false,
+      message: 'Bạn không phải người nhận lời mời này.',
+    });
+  }
+
+  db.prepare(`UPDATE household_invitations SET status = 'rejected', updated_at = ? WHERE id = ?`)
+    .run(new Date().toISOString(), inv.id);
+
+  return res.json({ success: true, message: 'Đã từ chối lời mời.', mode: 'sqlite_offline' });
+});
+
+sqliteFallbackRouter.get('/households/:id/invitations', requireSqliteAuth, (req, res) => {
+  const db = getSqliteDb();
+  const householdId = req.params.id;
+  const myMembership = db.prepare(`
+    SELECT * FROM household_members WHERE household_id = ? AND user_id = ? AND status = 'active'
+  `).get(householdId, req.user.id);
+
+  if (!myMembership || !['owner', 'admin'].includes(myMembership.role)) {
+    return res.status(403).json({ success: false, message: 'Bạn không có quyền xem danh sách lời mời.' });
+  }
+
+  const rows = db.prepare(`
+    SELECT i.*, p.display_name as invited_by_name
+    FROM household_invitations i
+    LEFT JOIN profiles p ON i.invited_by_user_id = p.id
+    WHERE i.household_id = ? AND i.status IN ('pending', 'rejected')
+    ORDER BY i.created_at DESC
+  `).all(householdId);
+
+  const visible = [];
+  for (const inv of rows) {
+    if (inv.status === 'pending' && inv.expires_at && new Date(inv.expires_at).getTime() < Date.now()) {
+      db.prepare(`UPDATE household_invitations SET status = 'expired', updated_at = ? WHERE id = ?`)
+        .run(new Date().toISOString(), inv.id);
+      continue;
+    }
+    visible.push({
+      ...inv,
+      invited_email: inv.email || '',
+    });
+  }
+
+  return res.json({ success: true, data: visible, mode: 'sqlite_offline' });
+});
+
+sqliteFallbackRouter.delete('/households/:id/invitations/:invitationId', requireSqliteAuth, (req, res) => {
+  const db = getSqliteDb();
+  const { id: householdId, invitationId } = req.params;
+  const myMembership = db.prepare(`
+    SELECT * FROM household_members WHERE household_id = ? AND user_id = ? AND status = 'active'
+  `).get(householdId, req.user.id);
+
+  if (!myMembership || !['owner', 'admin'].includes(myMembership.role)) {
+    return res.status(403).json({ success: false, message: 'Bạn không có quyền hủy lời mời.' });
+  }
+
+  const inv = db.prepare(`
+    SELECT * FROM household_invitations WHERE id = ? AND household_id = ?
+  `).get(invitationId, householdId);
+
+  if (!inv) {
+    return res.status(404).json({ success: false, message: 'Không tìm thấy lời mời.' });
+  }
+  if (inv.status === 'accepted') {
+    return res.status(409).json({ success: false, message: 'Không thể thu hồi lời mời đã được chấp nhận.' });
+  }
+
+  db.prepare(`UPDATE household_invitations SET status = 'cancelled', updated_at = ? WHERE id = ?`)
+    .run(new Date().toISOString(), invitationId);
+
+  return res.json({ success: true, message: 'Đã hủy lời mời.', mode: 'sqlite_offline' });
 });
 

@@ -67,20 +67,25 @@ export function App() {
 
   useEffect(() => {
     if (currentUser) {
-      setMembers([
-        {
-          id: currentUser.id,
-          name: currentUser.name,
-          role: currentUser.role,
-          roleLabel: currentUser.roleLabel || getRoleLabel(currentUser.role),
-          avatar: currentUser.avatar,
-          email: currentUser.email,
-        },
-      ]);
+      setMembers((prev) => {
+        if (prev.length > 0 && prev.some((m) => m.id === currentUser.id)) {
+          return prev;
+        }
+        return [
+          {
+            id: currentUser.id,
+            name: currentUser.name,
+            role: currentUser.role,
+            roleLabel: currentUser.roleLabel || getRoleLabel(currentUser.role),
+            avatar: currentUser.avatar,
+            email: currentUser.email,
+          },
+        ];
+      });
     } else {
       setMembers([]);
     }
-  }, [currentUser]);
+  }, [currentUser?.id]);
   const [wallets, setWallets] = useState<Wallet[]>(() => {
     if (typeof window !== 'undefined' && window.localStorage) {
       try {
@@ -178,8 +183,14 @@ export function App() {
     showToastMessage('✅ Đã lưu cài đặt cá nhân hóa!');
   };
 
-  // Link Invite Confirmation State
+  // Link / Email Invite Confirmation State
   const [pendingInvitation, setPendingInvitation] = useState<InvitationInfo | null>(null);
+  const pendingInvitationRef = useRef<InvitationInfo | null>(null);
+  useEffect(() => {
+    pendingInvitationRef.current = pendingInvitation;
+  }, [pendingInvitation]);
+  const [incomingInvitations, setIncomingInvitations] = useState<InvitationInfo[]>([]);
+  const shownIncomingIdsRef = useRef<Set<string>>(new Set());
   const [isAcceptingInvite, setIsAcceptingInvite] = useState<boolean>(false);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const isFetchingRef = useRef<boolean>(false);
@@ -252,6 +263,17 @@ export function App() {
     }, 3200);
   };
 
+  const clearPendingInviteFromStorage = () => {
+    if (typeof window !== 'undefined') {
+      if (window.history && window.location) {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+      if (window.localStorage) {
+        window.localStorage.removeItem('homeflow_pending_invite_token');
+      }
+    }
+  };
+
   // Phát hiện và xử lý link mời gia nhập (?invite=TOKEN hoặc ?token=TOKEN hoặc hash)
   useEffect(() => {
     if (typeof window !== 'undefined' && window.location) {
@@ -282,23 +304,31 @@ export function App() {
             if (res.success && res.data) {
               setPendingInvitation({
                 token: inviteToken!,
+                invitation_id: res.data.invitation_id,
                 household_id: res.data.household_id,
                 household_name: res.data.household_name,
                 currency: res.data.currency,
                 members_count: res.data.members_count,
                 invited_by_name: res.data.invited_by_name,
+                invited_email: res.data.invited_email,
                 role: res.data.role,
                 role_label: res.data.role_label,
                 expires_at: res.data.expires_at,
               });
+            } else {
+              clearPendingInviteFromStorage();
             }
           })
-          .catch((err) => {
+          .catch((err: any) => {
             console.warn('Lỗi đọc thông tin lời mời:', err);
+            clearPendingInviteFromStorage();
+            if (err?.message) {
+              showToastMessage(`⚠️ ${err.message}`);
+            }
           });
       }
     }
-  }, [currentUser]);
+  }, [currentUser?.id]);
 
   // Khôi phục phiên đăng nhập thật nếu đã lưu token trong localStorage
   useEffect(() => {
@@ -388,6 +418,70 @@ export function App() {
           });
           setMembers(mappedMembers);
         }
+
+        const rawRoleUpper = (activeHh.my_role || '').toUpperCase();
+        if (rawRoleUpper === 'OWNER' || rawRoleUpper === 'ADMIN') {
+          try {
+            const invRes = await api.households.getInvitations(activeHh.id);
+            if (invRes.success && Array.isArray(invRes.data)) {
+              const mappedInvs: FamilyInvitation[] = invRes.data
+                .filter((inv: any) => inv.invited_email && String(inv.invited_email).trim() !== '')
+                .map((inv: any) => ({
+                  id: inv.id,
+                  email: inv.invited_email,
+                  role: (inv.role?.toUpperCase() === 'OWNER' ? 'OWNER' : 'MEMBER') as RoleType,
+                  status: inv.status === 'rejected' ? 'rejected' : inv.status === 'accepted' ? 'accepted' : 'pending',
+                  createdAt: inv.created_at
+                    ? new Date(inv.created_at).toLocaleDateString('vi-VN')
+                    : new Date().toLocaleDateString('vi-VN'),
+                  invitedBy: inv.invited_by_name || currentUser.name || 'Chủ hộ',
+                }));
+              setInvitations(mappedInvs);
+            }
+          } catch {
+            // Bỏ qua nếu server chưa có endpoint
+          }
+        } else {
+          setInvitations([]);
+        }
+      }
+
+      // Kiểm tra lời mời qua email đang chờ phản hồi dành cho user hiện tại
+      try {
+        const myInvRes = await api.households.getMyInvitations();
+        if (myInvRes.success && Array.isArray(myInvRes.data)) {
+          const mappedIncoming: InvitationInfo[] = myInvRes.data.map((inv: any) => ({
+            token: '',
+            invitation_id: inv.invitation_id,
+            household_id: inv.household_id,
+            household_name: inv.household_name || 'Gia đình',
+            currency: inv.currency || 'VND',
+            members_count: inv.members_count || 1,
+            invited_by_name: inv.invited_by_name || 'Chủ hộ',
+            invited_email: inv.invited_email || '',
+            role: inv.role || 'member',
+            role_label: inv.role_label || 'Thành Viên Gia Đình',
+            expires_at: inv.expires_at,
+          }));
+          setIncomingInvitations(mappedIncoming);
+
+          if (mappedIncoming.length > 0) {
+            const firstNew = mappedIncoming.find(
+              (inv) => !shownIncomingIdsRef.current.has(inv.invitation_id || inv.household_id)
+            );
+            if (firstNew) {
+              shownIncomingIdsRef.current.add(firstNew.invitation_id || firstNew.household_id);
+              showToastMessage(
+                `📩 Bạn nhận được lời mời tham gia gia đình "${firstNew.household_name}"`
+              );
+              if (!pendingInvitationRef.current) {
+                setPendingInvitation(firstNew);
+              }
+            }
+          }
+        }
+      } catch {
+        // Bỏ qua nếu server chưa có endpoint
       }
 
       if (accountsRes.success && Array.isArray(accountsRes.data)) {
@@ -540,11 +634,19 @@ export function App() {
     setDebts([]);
     setSpendingPlans([]);
     setMembers([]);
-    setCurrentHouseholdId(null);
+    setCurrentHouseholdId('');
     setFundAccountId(null);
     setFamilyFundBalance(0);
     setBudgetLimits([]);
     setInvitations([]);
+    setIncomingInvitations([]);
+    shownIncomingIdsRef.current.clear();
+    if (
+      typeof window === 'undefined' ||
+      !window.localStorage?.getItem('homeflow_pending_invite_token')
+    ) {
+      setPendingInvitation(null);
+    }
     if (typeof window !== 'undefined' && window.localStorage) {
       try {
         window.localStorage.removeItem('homeflow_fund_balance');
@@ -1053,32 +1155,60 @@ export function App() {
   };
 
   // 9. MỜI NGƯỜI THÂN
-  const handleSendInvitation = (email: string, role: RoleType) => {
-    if (userRole !== 'OWNER' && userRole !== 'ADMIN') {
-      showToastMessage('⚠️ Chỉ Chủ Hộ hoặc Quản Trị Viên mới có quyền gửi lời mời.');
-      return;
+  const handleSendInvitation = async (
+    email: string,
+    role: RoleType
+  ): Promise<{ success: boolean; message?: string }> => {
+    if (userRole !== 'OWNER') {
+      const msg = 'Chỉ Chủ hộ gia đình mới có quyền gửi lời mời.';
+      showToastMessage(`⚠️ ${msg}`);
+      return { success: false, message: msg };
     }
 
-    const newInv: FamilyInvitation = {
-      id: `inv-${Date.now()}`,
-      email,
-      role,
-      status: 'pending',
-      createdAt: new Date().toLocaleDateString('vi-VN'),
-      invitedBy: currentUser?.name || 'Chủ hộ',
-    };
+    try {
+      const res = await api.households.inviteMember(currentHouseholdId || 'default-household', {
+        invited_email: email.trim().toLowerCase(),
+        role: 'member',
+      });
 
-    setInvitations((prev) => [newInv, ...prev]);
-    showToastMessage(`Đã gửi lời mời tới ${email}`);
+      if (res.success && res.data) {
+        const newInv: FamilyInvitation = {
+          id: res.data.id || `inv-${Date.now()}`,
+          email: res.data.invited_email || email.trim().toLowerCase(),
+          role,
+          status: 'pending',
+          createdAt: res.data.created_at
+            ? new Date(res.data.created_at).toLocaleDateString('vi-VN')
+            : new Date().toLocaleDateString('vi-VN'),
+          invitedBy: currentUser?.name || 'Chủ hộ',
+        };
+        setInvitations((prev) => [newInv, ...prev.filter((inv) => inv.id !== newInv.id)]);
+        showToastMessage(`Đã gửi lời mời tới ${email.trim().toLowerCase()}`);
+        return { success: true };
+      }
+
+      const msg = res.message || 'Không thể gửi lời mời.';
+      showToastMessage(`⚠️ ${msg}`);
+      return { success: false, message: msg };
+    } catch (err: any) {
+      const msg = err?.message || 'Không thể gửi lời mời.';
+      showToastMessage(`⚠️ ${msg}`);
+      return { success: false, message: msg };
+    }
   };
 
-  const handleCancelInvitation = (id: string) => {
-    if (userRole !== 'OWNER' && userRole !== 'ADMIN') return;
-    setInvitations((prev) => prev.filter((inv) => inv.id !== id));
-    showToastMessage('Đã hủy lời mời.');
+  const handleCancelInvitation = async (id: string) => {
+    if (userRole !== 'OWNER') return;
+    try {
+      await api.households.cancelInvitation(currentHouseholdId || 'default-household', id);
+      setInvitations((prev) => prev.filter((inv) => inv.id !== id));
+      showToastMessage('Đã hủy lời mời.');
+    } catch (err: any) {
+      showToastMessage(`⚠️ ${err?.message || 'Không thể hủy lời mời.'}`);
+    }
   };
 
-  // 10. XÁC NHẬN HOẶC TỪ CHỐI LỜI MỜI GIA NHẬP GIA ĐÌNH QUA LINK
+  // 10. XÁC NHẬN HOẶC TỪ CHỐI LỜI MỜI GIA NHẬP GIA ĐÌNH QUA LINK / EMAIL
   const handleConfirmJoinHousehold = async () => {
     if (!pendingInvitation) return;
 
@@ -1089,38 +1219,56 @@ export function App() {
 
     setIsAcceptingInvite(true);
     try {
-      const res = await api.households.acceptInvitation(pendingInvitation.token);
+      const acceptPayload = pendingInvitation.token
+        ? { token: pendingInvitation.token }
+        : { invitation_id: pendingInvitation.invitation_id };
+      const res = await api.households.acceptInvitation(acceptPayload);
       if (res.success) {
         showToastMessage(`🎉 Bạn đã tham gia gia đình "${pendingInvitation.household_name}" thành công!`);
-        if (typeof window !== 'undefined') {
-          if (window.history && window.location) {
-            window.history.replaceState({}, document.title, window.location.pathname);
-          }
-          if (window.localStorage) {
-            window.localStorage.removeItem('homeflow_pending_invite_token');
-          }
-        }
+        clearPendingInviteFromStorage();
+        setIncomingInvitations((prev) =>
+          prev.filter(
+            (inv) =>
+              inv.invitation_id !== pendingInvitation.invitation_id &&
+              inv.household_id !== pendingInvitation.household_id
+          )
+        );
         setPendingInvitation(null);
-        await fetchBackendData();
+        await fetchBackendData(true);
       } else {
         showToastMessage(`⚠️ ${res.message || 'Không thể chấp nhận lời mời'}`);
       }
     } catch (err: any) {
       showToastMessage(`⚠️ Lỗi: ${err.message || 'Không thể chấp nhận lời mời'}`);
+      clearPendingInviteFromStorage();
+      setPendingInvitation(null);
     } finally {
       setIsAcceptingInvite(false);
     }
   };
 
-  const handleRejectInvitation = () => {
-    if (typeof window !== 'undefined') {
-      if (window.history && window.location) {
-        window.history.replaceState({}, document.title, window.location.pathname);
-      }
-      if (window.localStorage) {
-        window.localStorage.removeItem('homeflow_pending_invite_token');
+  const handleRejectInvitation = async () => {
+    const targetInvite = pendingInvitation;
+    if (
+      targetInvite &&
+      currentUser &&
+      targetInvite.invited_email &&
+      (targetInvite.invitation_id || targetInvite.token)
+    ) {
+      try {
+        await api.households.rejectInvitation(
+          targetInvite.invitation_id
+            ? { invitation_id: targetInvite.invitation_id }
+            : { token: targetInvite.token }
+        );
+        setIncomingInvitations((prev) =>
+          prev.filter((inv) => inv.invitation_id !== targetInvite.invitation_id)
+        );
+      } catch (err: any) {
+        console.warn('Lỗi từ chối lời mời:', err);
       }
     }
+    clearPendingInviteFromStorage();
     setPendingInvitation(null);
     showToastMessage('Đã từ chối lời mời gia nhập gia đình.');
   };
@@ -1543,8 +1691,15 @@ export function App() {
                 ? 'Thống Kê'
                 : 'Gia Đình'
             }
+            unreadCount={incomingInvitations.length}
             onLogoClick={() => setShowSplash(true)}
-            onOpenNotifications={() => showToastMessage('Bạn không có thông báo mới!')}
+            onOpenNotifications={() => {
+              if (incomingInvitations.length > 0) {
+                setPendingInvitation(incomingInvitations[0]);
+              } else {
+                showToastMessage('Bạn không có thông báo mới!');
+              }
+            }}
             onLogout={handleLogout}
             onOpenFamily={() => setActiveTab('family')}
             onOpenProfile={() => setEditProfileVisible(true)}

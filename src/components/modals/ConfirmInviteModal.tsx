@@ -11,12 +11,14 @@ import {
 import { Home, ShieldCheck, UserCheck, X, Check, Users } from 'lucide-react-native';
 
 export interface InvitationInfo {
-  token: string;
+  token?: string;
+  invitation_id?: string;
   household_id: string;
   household_name: string;
   currency?: string;
   members_count?: number;
   invited_by_name: string;
+  invited_email?: string;
   role: string;
   role_label: string;
   expires_at?: string;

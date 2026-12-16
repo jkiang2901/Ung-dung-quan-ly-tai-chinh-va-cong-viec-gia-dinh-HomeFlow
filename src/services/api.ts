@@ -387,6 +387,17 @@ class ApiService {
           body: JSON.stringify(payload),
         }
       ),
+    getInvitations: (householdId: string) =>
+      this.request<{ success: boolean; data: any[] }>(`/households/${householdId}/invitations`),
+    cancelInvitation: (householdId: string, invitationId: string) =>
+      this.request<{ success: boolean; message: string }>(
+        `/households/${householdId}/invitations/${invitationId}`,
+        {
+          method: 'DELETE',
+        }
+      ),
+    getMyInvitations: () =>
+      this.request<{ success: boolean; data: any[] }>('/households/invitations/mine'),
     getInvitationInfo: (token: string) =>
       this.request<{
         success: boolean;
@@ -405,10 +416,20 @@ class ApiService {
           created_at: string;
         };
       }>(`/households/invitations/${token}/info`),
-    acceptInvitation: (token: string) =>
-      this.request<{ success: boolean; message: string; household_id?: string }>('/households/invitations/accept', {
+    acceptInvitation: (payload: string | { token?: string; invitation_id?: string }) => {
+      const body = typeof payload === 'string' ? { token: payload } : payload;
+      return this.request<{ success: boolean; message: string; household_id?: string }>(
+        '/households/invitations/accept',
+        {
+          method: 'POST',
+          body: JSON.stringify(body),
+        }
+      );
+    },
+    rejectInvitation: (payload: { token?: string; invitation_id?: string }) =>
+      this.request<{ success: boolean; message: string }>('/households/invitations/reject', {
         method: 'POST',
-        body: JSON.stringify({ token }),
+        body: JSON.stringify(payload),
       }),
   };
 

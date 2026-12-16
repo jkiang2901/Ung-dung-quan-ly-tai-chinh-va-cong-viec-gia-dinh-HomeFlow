@@ -46,7 +46,7 @@ const householdInvitationSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['pending', 'accepted', 'expired', 'cancelled'],
+      enum: ['pending', 'accepted', 'rejected', 'expired', 'cancelled'],
       default: 'pending',
       index: true,
     },

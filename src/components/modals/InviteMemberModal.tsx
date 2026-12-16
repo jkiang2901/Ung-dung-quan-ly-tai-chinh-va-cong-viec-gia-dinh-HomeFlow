@@ -37,8 +37,11 @@ interface InviteMemberModalProps {
   members: FamilyMember[];
   invitations: FamilyInvitation[];
   onClose: () => void;
-  onSendInvitation: (email: string, role: RoleType) => void;
-  onCancelInvitation?: (id: string) => void;
+  onSendInvitation: (
+    email: string,
+    role: RoleType
+  ) => Promise<{ success: boolean; message?: string } | void> | void;
+  onCancelInvitation?: (id: string) => Promise<void> | void;
   onInviteLinkGenerated?: (token: string, role: RoleType) => void;
 }
 
@@ -59,6 +62,7 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({
   const [selectedRole, setSelectedRole] = useState<RoleType>('MEMBER');
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [isSendingEmail, setIsSendingEmail] = useState<boolean>(false);
 
   // Link invite state
   const [generatedLink, setGeneratedLink] = useState<string>('');
@@ -145,7 +149,8 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({
     }
   };
 
-  const handleSendEmail = () => {
+  const handleSendEmail = async () => {
+    if (isSendingEmail) return;
     setError(null);
     setSuccessMsg(null);
 
@@ -155,7 +160,8 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({
     }
 
     const trimmedEmail = email.trim().toLowerCase();
-    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!trimmedEmail || !emailRegex.test(trimmedEmail)) {
       setError('Vui lòng nhập địa chỉ Email hợp lệ.');
       return;
     }
@@ -181,9 +187,20 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({
       return;
     }
 
-    onSendInvitation(trimmedEmail, selectedRole);
-    setSuccessMsg(`Đã gửi lời mời tới ${trimmedEmail}`);
-    setEmail('');
+    setIsSendingEmail(true);
+    try {
+      const res = await onSendInvitation(trimmedEmail, selectedRole);
+      if (res && res.success === false) {
+        setError(res.message || 'Không thể gửi lời mời.');
+        return;
+      }
+      setSuccessMsg(`Đã gửi lời mời tới ${trimmedEmail}`);
+      setEmail('');
+    } catch (err: any) {
+      setError(err?.message || 'Không thể gửi lời mời.');
+    } finally {
+      setIsSendingEmail(false);
+    }
   };
 
   if (!visible) return null;
@@ -397,11 +414,14 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({
 
                         <TouchableOpacity
                           onPress={handleSendEmail}
-                          style={styles.sendBtn}
+                          disabled={isSendingEmail}
+                          style={[styles.sendBtn, isSendingEmail && { opacity: 0.7 }]}
                           activeOpacity={0.8}
                         >
                           <UserPlus size={16} color="#FFFFFF" />
-                          <Text style={styles.sendBtnText}>Gửi lời mời</Text>
+                          <Text style={styles.sendBtnText}>
+                            {isSendingEmail ? 'Đang gửi...' : 'Gửi lời mời'}
+                          </Text>
                         </TouchableOpacity>
                       </View>
                     )}

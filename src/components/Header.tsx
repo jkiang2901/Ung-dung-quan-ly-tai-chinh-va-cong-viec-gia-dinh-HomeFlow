@@ -8,6 +8,7 @@ interface HeaderProps {
   members: FamilyMember[];
   currentUser?: AuthUser | null;
   subtitle?: string;
+  unreadCount?: number;
   onOpenNotifications?: () => void;
   onLogoClick?: () => void;
   onLogout?: () => void;
@@ -19,6 +20,7 @@ export const Header: React.FC<HeaderProps> = ({
   members,
   currentUser,
   subtitle = 'Trang Chủ',
+  unreadCount = 0,
   onOpenNotifications,
   onLogoClick,
   onLogout,
@@ -53,7 +55,7 @@ export const Header: React.FC<HeaderProps> = ({
           activeOpacity={0.7}
         >
           <Bell size={19} color="#334155" />
-          <View style={styles.unreadDot} />
+          {unreadCount > 0 && <View style={styles.unreadDot} />}
         </TouchableOpacity>
 
         {/* Current user avatar — bấm vào để cập nhật thông tin cá nhân trên MongoDB Atlas */}
