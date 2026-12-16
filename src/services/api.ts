@@ -60,39 +60,69 @@ export const mapBackendAccountToWallet = (acc: any, ownerName: string = 'Tôi'):
 
 export const mapBackendTransactionToUi = (t: any, userName: string = 'Tôi'): Transaction => {
   const isTransfer = Boolean(t.is_transfer);
+  const isHouseholdAccount = Boolean(t.account_household_id || t.household_id);
   const noteLower = (t.note || '').toLowerCase();
-  const catLower = (t.category_name || '').toLowerCase();
+  const catLower = (t.category_name || t.category || '').toLowerCase();
 
-  const isFundAction =
-    noteLower.includes('quỹ') ||
-    noteLower.includes('quy') ||
-    noteLower.includes('đóng góp') ||
-    noteLower.includes('dong gop') ||
+  const isExplicitContributionText =
     noteLower.includes('góp quỹ') ||
     noteLower.includes('nộp quỹ') ||
-    catLower.includes('quỹ') ||
-    catLower.includes('quy') ||
+    noteLower.includes('đóng góp') ||
+    noteLower.includes('dong gop') ||
+    noteLower.includes('nạp quỹ') ||
     catLower.includes('đóng góp');
 
-  let uiType: 'expense' | 'income' | 'transfer' | 'contribution' = t.type === 'expense' ? 'expense' : 'income';
+  let uiType: 'expense' | 'income' | 'transfer' | 'contribution' =
+    t.type === 'expense' ? 'expense' : 'income';
 
-  if (isFundAction) {
+  if (isTransfer) {
+    // Chỉ tính là 'contribution' ở phía nhận vào Quỹ gia đình chung để không bị tính trùng với ví cá nhân chuyển đi
+    if (isHouseholdAccount && t.type === 'income') {
+      uiType = 'contribution';
+    } else {
+      uiType = 'transfer';
+    }
+  } else if (t.type === 'income' && isExplicitContributionText) {
     uiType = 'contribution';
-  } else if (isTransfer) {
-    uiType = 'transfer';
   }
 
   return {
     id: t.id,
-    title: t.note || (isFundAction ? 'Góp quỹ gia đình' : (isTransfer ? 'Chuyển tiền nội bộ' : (t.type === 'expense' ? 'Khoản chi tiêu' : 'Khoản thu nhập'))),
-    user: t.user_name || (t.user_id ? userName : 'Tôi'),
+    title:
+      t.note ||
+      (uiType === 'contribution'
+        ? 'Góp quỹ gia đình'
+        : isTransfer
+        ? 'Chuyển tiền nội bộ'
+        : t.type === 'expense'
+        ? 'Khoản chi tiêu'
+        : 'Khoản thu nhập'),
+    user: t.user_name || userName || 'Thành viên',
     userId: t.user_id,
-    time: t.transaction_date ? new Date(t.transaction_date).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : 'Vừa xong',
+    time: t.transaction_date
+      ? new Date(t.transaction_date).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+      : 'Vừa xong',
     date: t.transaction_date ? new Date(t.transaction_date).toLocaleDateString('vi-VN') : undefined,
     amount: t.type === 'expense' ? -Math.abs(t.amount) : Math.abs(t.amount),
     type: uiType,
-    category: t.category_name || t.category || (isFundAction ? 'Đóng góp quỹ' : (isTransfer ? 'Chuyển ví' : (t.type === 'expense' ? 'Chi tiêu khác' : 'Thu nhập'))),
-    iconType: isFundAction ? 'transfer' : (isTransfer ? 'transfer' : (t.type === 'expense' ? 'shopping' : 'salary')),
+    category:
+      t.category_name ||
+      t.category ||
+      (uiType === 'contribution'
+        ? 'Đóng góp quỹ'
+        : isTransfer
+        ? 'Chuyển ví'
+        : t.type === 'expense'
+        ? 'Chi tiêu khác'
+        : 'Thu nhập'),
+    iconType:
+      uiType === 'contribution'
+        ? 'transfer'
+        : isTransfer
+        ? 'transfer'
+        : t.type === 'expense'
+        ? 'shopping'
+        : 'salary',
     sourceWalletId: t.account_id,
     sourceWalletName: t.account_name,
     destinationWalletId: t.destination_account_id,
@@ -100,6 +130,18 @@ export const mapBackendTransactionToUi = (t: any, userName: string = 'Tôi'): Tr
     note: t.note,
   };
 };
+
+export class ApiError extends Error {
+  status: number;
+  isNetworkError: boolean;
+
+  constructor(message: string, status: number = 0, isNetworkError: boolean = false) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.isNetworkError = isNetworkError;
+  }
+}
 
 export interface TransactionStatistics {
   filter: {
@@ -185,15 +227,33 @@ class ApiService {
       headers['Authorization'] = `Bearer ${this.token}`;
     }
 
-    const response = await fetch(`${this.baseUrl}${endpoint}`, {
-      ...options,
-      headers,
-    });
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}${endpoint}`, {
+        ...options,
+        headers,
+      });
+    } catch {
+      throw new ApiError(
+        'Không thể kết nối tới máy chủ. Vui lòng kiểm tra kết nối mạng và thử lại.',
+        0,
+        true
+      );
+    }
 
-    const data = await response.json();
+    let data: any = null;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
 
     if (!response.ok) {
-      throw new Error(data.message || 'Yêu cầu API thất bại');
+      throw new ApiError(
+        data?.message || `Yêu cầu API thất bại (${response.status})`,
+        response.status,
+        false
+      );
     }
 
     return data;
@@ -401,6 +461,17 @@ class ApiService {
           body: JSON.stringify(payload),
         }
       ),
+    getInvitations: (householdId: string) =>
+      this.request<{ success: boolean; data: any[] }>(`/households/${householdId}/invitations`),
+    cancelInvitation: (householdId: string, invitationId: string) =>
+      this.request<{ success: boolean; message: string }>(
+        `/households/${householdId}/invitations/${invitationId}`,
+        {
+          method: 'DELETE',
+        }
+      ),
+    getMyInvitations: () =>
+      this.request<{ success: boolean; data: any[] }>('/households/invitations/mine'),
     getInvitationInfo: (token: string) =>
       this.request<{
         success: boolean;
@@ -419,10 +490,20 @@ class ApiService {
           created_at: string;
         };
       }>(`/households/invitations/${token}/info`),
-    acceptInvitation: (token: string) =>
-      this.request<{ success: boolean; message: string; household_id?: string }>('/households/invitations/accept', {
+    acceptInvitation: (payload: string | { token?: string; invitation_id?: string }) => {
+      const body = typeof payload === 'string' ? { token: payload } : payload;
+      return this.request<{ success: boolean; message: string; household_id?: string }>(
+        '/households/invitations/accept',
+        {
+          method: 'POST',
+          body: JSON.stringify(body),
+        }
+      );
+    },
+    rejectInvitation: (payload: { token?: string; invitation_id?: string }) =>
+      this.request<{ success: boolean; message: string }>('/households/invitations/reject', {
         method: 'POST',
-        body: JSON.stringify({ token }),
+        body: JSON.stringify(payload),
       }),
   };
 
@@ -432,11 +513,14 @@ class ApiService {
     create: (payload: {
       title: string;
       time?: string;
+      due_date?: string;
       amount?: number;
       assigned_to?: string;
+      assigned_to_user_id?: string;
       avatar_url?: string;
       tag?: string;
       priority?: boolean;
+      household_id?: string;
     }) =>
       this.request<{ success: boolean; message: string; data: any }>('/tasks', {
         method: 'POST',

@@ -37,8 +37,11 @@ interface InviteMemberModalProps {
   members: FamilyMember[];
   invitations: FamilyInvitation[];
   onClose: () => void;
-  onSendInvitation: (email: string, role: RoleType) => void;
-  onCancelInvitation?: (id: string) => void;
+  onSendInvitation: (
+    email: string,
+    role: RoleType
+  ) => Promise<{ success: boolean; message?: string } | void> | void;
+  onCancelInvitation?: (id: string) => Promise<{ success: boolean; message?: string } | void> | void;
   onInviteLinkGenerated?: (token: string, role: RoleType) => void;
 }
 
@@ -59,6 +62,8 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({
   const [selectedRole, setSelectedRole] = useState<RoleType>('MEMBER');
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [isSendingEmail, setIsSendingEmail] = useState<boolean>(false);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
 
   // Link & code invite state
   const [generatedLink, setGeneratedLink] = useState<string>('');
@@ -161,7 +166,8 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({
     }
   };
 
-  const handleSendEmail = () => {
+  const handleSendEmail = async () => {
+    if (isSendingEmail) return;
     setError(null);
     setSuccessMsg(null);
 
@@ -171,7 +177,8 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({
     }
 
     const trimmedEmail = email.trim().toLowerCase();
-    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!trimmedEmail || !emailRegex.test(trimmedEmail)) {
       setError('Vui lòng nhập địa chỉ Email hợp lệ.');
       return;
     }
@@ -197,9 +204,22 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({
       return;
     }
 
-    onSendInvitation(trimmedEmail, selectedRole);
-    setSuccessMsg(`Đã gửi lời mời tới ${trimmedEmail}`);
-    setEmail('');
+    setIsSendingEmail(true);
+    try {
+      const res = await onSendInvitation(trimmedEmail, selectedRole);
+      if (res && res.success === false) {
+        setError(res.message || 'Không thể gửi lời mời.');
+        return;
+      }
+      setSuccessMsg(
+        `Đã gửi lời mời trong ứng dụng tới ${trimmedEmail}. Người nhận sẽ thấy thông báo khi đăng nhập bằng email này (chưa hỗ trợ gửi thư email thực tế).`
+      );
+      setEmail('');
+    } catch (err: any) {
+      setError(err?.message || 'Không thể gửi lời mời.');
+    } finally {
+      setIsSendingEmail(false);
+    }
   };
 
   if (!visible) return null;
@@ -422,15 +442,21 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({
                               style={styles.input}
                             />
                           </View>
+                          <Text style={styles.emailHintText}>
+                            Gửi thông báo lời mời trực tiếp trong ứng dụng HomeFlow tới tài khoản dùng email này (không gửi thư SMTP bên ngoài).
+                          </Text>
                         </View>
 
                         <TouchableOpacity
                           onPress={handleSendEmail}
-                          style={styles.sendBtn}
+                          disabled={isSendingEmail}
+                          style={[styles.sendBtn, isSendingEmail && { opacity: 0.7 }]}
                           activeOpacity={0.8}
                         >
                           <UserPlus size={16} color="#FFFFFF" />
-                          <Text style={styles.sendBtnText}>Gửi lời mời</Text>
+                          <Text style={styles.sendBtnText}>
+                            {isSendingEmail ? 'Đang gửi...' : 'Gửi lời mời'}
+                          </Text>
                         </TouchableOpacity>
                       </View>
                     )}
@@ -453,41 +479,46 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({
                         </View>
 
                         <View style={styles.invRight}>
-                          <View
-                            style={[
-                              styles.statusBadge,
-                              {
-                                backgroundColor:
-                                  inv.status === 'accepted'
-                                    ? '#DCFCE7'
-                                    : inv.status === 'rejected'
-                                    ? '#FEE2E2'
-                                    : '#FEF3C7',
-                              },
-                            ]}
-                          >
-                            <Clock size={10} color={inv.status === 'accepted' ? '#15803D' : '#B45309'} />
-                            <Text
-                              style={[
-                                styles.statusText,
-                                {
-                                  color:
-                                    inv.status === 'accepted'
-                                      ? '#15803D'
-                                      : inv.status === 'rejected'
-                                      ? '#B91C1C'
-                                      : '#B45309',
-                                },
-                              ]}
-                            >
-                              {inv.status.toUpperCase()}
-                            </Text>
-                          </View>
+                          {(() => {
+                            const statusStyleMap: Record<
+                              string,
+                              { bg: string; color: string; label: string }
+                            > = {
+                              pending: { bg: '#FEF3C7', color: '#B45309', label: 'CHỜ PHẢN HỒI' },
+                              accepted: { bg: '#DCFCE7', color: '#15803D', label: 'ĐÃ CHẤP NHẬN' },
+                              rejected: { bg: '#FEE2E2', color: '#B91C1C', label: 'ĐÃ TỪ CHỐI' },
+                              cancelled: { bg: '#F1F5F9', color: '#475569', label: 'ĐÃ THU HỒI' },
+                              expired: { bg: '#F1F5F9', color: '#64748B', label: 'ĐÃ HẾT HẠN' },
+                            };
+                            const st = statusStyleMap[inv.status] || statusStyleMap.pending;
+                            return (
+                              <View style={[styles.statusBadge, { backgroundColor: st.bg }]}>
+                                <Clock size={10} color={st.color} />
+                                <Text style={[styles.statusText, { color: st.color }]}>
+                                  {st.label}
+                                </Text>
+                              </View>
+                            );
+                          })()}
 
                           {userRole === 'OWNER' && inv.status === 'pending' && onCancelInvitation && (
                             <TouchableOpacity
-                              onPress={() => onCancelInvitation(inv.id)}
-                              style={styles.cancelInvBtn}
+                              disabled={cancellingId === inv.id}
+                              onPress={async () => {
+                                if (cancellingId === inv.id) return;
+                                setError(null);
+                                setSuccessMsg(null);
+                                setCancellingId(inv.id);
+                                try {
+                                  const res = await onCancelInvitation(inv.id);
+                                  if (res && res.success === false) {
+                                    setError(res.message || 'Không thể thu hồi lời mời.');
+                                  }
+                                } finally {
+                                  setCancellingId(null);
+                                }
+                              }}
+                              style={[styles.cancelInvBtn, cancellingId === inv.id && { opacity: 0.4 }]}
                             >
                               <Trash2 size={14} color="#DC2626" />
                             </TouchableOpacity>
@@ -866,5 +897,11 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: '#056839',
+  },
+  emailHintText: {
+    fontSize: 11.5,
+    color: '#64748B',
+    lineHeight: 16,
+    marginTop: 2,
   },
 });

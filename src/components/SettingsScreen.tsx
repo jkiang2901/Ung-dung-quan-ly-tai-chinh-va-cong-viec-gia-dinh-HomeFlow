@@ -264,6 +264,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       hideBalanceDefault,
       defaultWalletId: selectedWalletId || undefined,
       themeColor,
+      currency: preferences.currency || 'VND',
       budgetAlerts,
       notifyDailyTasks,
       taskFilterMyOnly,

@@ -9,6 +9,68 @@ import { requireAuth } from '../middleware/auth.js';
 
 const router = express.Router();
 
+const invitationFailure = async (invitation) => {
+  if (!invitation) {
+    return { status: 404, message: 'Lời mời không hợp lệ hoặc đã hết hiệu lực.' };
+  }
+  if (invitation.status === 'cancelled') {
+    return { status: 410, message: 'Lời mời đã bị thu hồi.' };
+  }
+  if (invitation.status === 'rejected') {
+    return { status: 410, message: 'Lời mời đã bị từ chối.' };
+  }
+  if (invitation.status === 'accepted') {
+    return { status: 409, message: 'Lời mời này đã được chấp nhận trước đó.' };
+  }
+  if (invitation.status === 'expired' || invitation.expires_at < new Date()) {
+    if (invitation.status !== 'expired') {
+      invitation.status = 'expired';
+      await invitation.save();
+    }
+    return { status: 410, message: 'Lời mời đã hết hạn.' };
+  }
+  if (invitation.status !== 'pending') {
+    return { status: 404, message: 'Lời mời không hợp lệ hoặc đã hết hiệu lực.' };
+  }
+  return null;
+};
+
+const inviteeMismatch = (invitation, user) => {
+  const invitedEmail = (invitation.invited_email || '').toLowerCase().trim();
+  if (!invitedEmail) return null;
+  if (invitedEmail !== user.email.toLowerCase()) {
+    return { status: 403, message: 'Lời mời này được gửi cho một email khác.' };
+  }
+  return null;
+};
+
+const presentInvitation = async (invitation) => {
+  const household = await Household.findOne({ id: invitation.household_id });
+  const inviter = await Profile.findOne({ id: invitation.invited_by });
+  const membersCount = await HouseholdMember.countDocuments({
+    household_id: invitation.household_id,
+    status: 'active',
+  });
+  return {
+    invitation_id: invitation.id,
+    household_id: invitation.household_id,
+    household_name: household?.name || 'Gia đình',
+    currency: household?.currency || 'VND',
+    members_count: membersCount,
+    invited_by_name: inviter?.display_name || 'Chủ hộ',
+    invited_email: invitation.invited_email || '',
+    role: invitation.role,
+    role_label:
+      invitation.role === 'admin'
+        ? 'Quản trị viên'
+        : invitation.role === 'viewer'
+        ? 'Trẻ Em (Chỉ xem)'
+        : 'Thành Viên Gia Đình',
+    expires_at: invitation.expires_at,
+    created_at: invitation.created_at,
+  };
+};
+
 // @route   GET /api/households
 // @desc    Lấy danh sách các gia đình user đang tham gia
 router.get('/', requireAuth, async (req, res, next) => {
@@ -16,18 +78,23 @@ router.get('/', requireAuth, async (req, res, next) => {
     const memberships = await HouseholdMember.find({
       user_id: req.user.id,
       status: 'active',
-    });
+    }).sort({ joined_at: -1 });
 
     const householdIds = memberships.map((m) => m.household_id);
     const households = await Household.find({ id: { $in: householdIds } });
+    const householdById = new Map(households.map((hh) => [hh.id, hh]));
 
-    const result = households.map((hh) => {
-      const mem = memberships.find((m) => m.household_id === hh.id);
-      return {
-        ...hh.toJSON(),
-        my_role: mem?.role || 'member',
-      };
-    });
+    const result = memberships
+      .map((mem) => {
+        const hh = householdById.get(mem.household_id);
+        if (!hh) return null;
+        return {
+          ...hh.toJSON(),
+          my_role: mem.role || 'member',
+          joined_at: mem.joined_at,
+        };
+      })
+      .filter(Boolean);
 
     res.json({
       success: true,
@@ -186,6 +253,47 @@ router.post('/:id/invitations', requireAuth, async (req, res, next) => {
     expiresAt.setDate(expiresAt.getDate() + 7); // 7 ngày
 
     const assignedRole = ['admin', 'viewer'].includes(role) ? role : 'member';
+
+    if (targetEmail) {
+      if (targetEmail === req.user.email.toLowerCase()) {
+        return res.status(400).json({
+          success: false,
+          message: 'Bạn không thể tự gửi lời mời cho chính mình.',
+        });
+      }
+
+      const targetProfile = await Profile.findOne({ email: targetEmail });
+      if (targetProfile) {
+        const alreadyMember = await HouseholdMember.findOne({
+          household_id: householdId,
+          user_id: targetProfile.id,
+          status: 'active',
+        });
+        if (alreadyMember) {
+          return res.status(409).json({
+            success: false,
+            message: 'Email này đã là thành viên trong gia đình hiện tại.',
+          });
+        }
+      }
+
+      const duplicate = await HouseholdInvitation.findOne({
+        household_id: householdId,
+        invited_email: targetEmail,
+        status: 'pending',
+      });
+      if (duplicate) {
+        if (duplicate.expires_at < new Date()) {
+          duplicate.status = 'expired';
+          await duplicate.save();
+        } else {
+          return res.status(409).json({
+            success: false,
+            message: 'Đã có lời mời đang chờ phản hồi cho email này.',
+          });
+        }
+      }
+    }
 
     const invitation = await HouseholdInvitation.create({
       household_id: householdId,
@@ -408,17 +516,11 @@ router.get('/invitations/:token/info', async (req, res, next) => {
     const token_hash = crypto.createHash('sha256').update(rawParam).digest('hex');
     const invitation = await HouseholdInvitation.findOne({
       $or: [{ token_hash }, { invite_code: rawParam.toUpperCase() }],
-      status: 'pending',
     });
 
-    if (!invitation) {
-      return res.status(404).json({ success: false, message: 'Lời mời không hợp lệ hoặc đã hết hiệu lực.' });
-    }
-
-    if (invitation.expires_at < new Date()) {
-      invitation.status = 'expired';
-      await invitation.save();
-      return res.status(410).json({ success: false, message: 'Lời mời đã hết hạn.' });
+    const failure = await invitationFailure(invitation);
+    if (failure) {
+      return res.status(failure.status).json({ success: false, message: failure.message });
     }
 
     const household = await Household.findOne({ id: invitation.household_id });
@@ -426,32 +528,9 @@ router.get('/invitations/:token/info', async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Không tìm thấy thông tin gia đình tương ứng.' });
     }
 
-    const inviter = await Profile.findOne({ id: invitation.invited_by });
-    const membersCount = await HouseholdMember.countDocuments({
-      household_id: invitation.household_id,
-      status: 'active',
-    });
-
     res.json({
       success: true,
-      data: {
-        invitation_id: invitation.id,
-        household_id: household.id,
-        household_name: household.name,
-        currency: household.currency || 'VND',
-        members_count: membersCount,
-        invited_by_name: inviter?.display_name || inviter?.full_name || 'Chủ hộ',
-        invited_email: invitation.invited_email || '',
-        role: invitation.role,
-        role_label:
-          invitation.role === 'admin'
-            ? 'Quản trị viên'
-            : invitation.role === 'viewer'
-            ? 'Trẻ Em (Chỉ xem)'
-            : 'Thành Viên Gia Đình',
-        expires_at: invitation.expires_at,
-        created_at: invitation.created_at,
-      },
+      data: await presentInvitation(invitation),
     });
   } catch (error) {
     next(error);
@@ -462,32 +541,36 @@ router.get('/invitations/:token/info', async (req, res, next) => {
 // @desc    Chấp nhận lời mời vào gia đình qua token
 router.post('/invitations/accept', requireAuth, async (req, res, next) => {
   try {
-    let rawInput = String(req.body.token || req.body.code || '').trim();
+    const { token, code, invitation_id } = req.body;
+    let rawInput = String(token || code || '').trim();
 
-    if (!rawInput) {
+    if (!invitation_id && !rawInput) {
       return res.status(400).json({ success: false, message: 'Vui lòng nhập mã mời hoặc link mời gia đình.' });
     }
 
-    // Hỗ trợ nếu người dùng dán nguyên URL mời (?invite=...)
-    const inviteMatch = rawInput.match(/[?&](?:invite|token)=([^&#]+)/i);
-    if (inviteMatch && inviteMatch[1]) {
-      rawInput = decodeURIComponent(inviteMatch[1]).trim();
+    let invitation = null;
+    if (invitation_id) {
+      invitation = await HouseholdInvitation.findOne({ id: invitation_id });
+    } else {
+      // Hỗ trợ nếu người dùng dán nguyên URL mời (?invite=...)
+      const inviteMatch = rawInput.match(/[?&](?:invite|token)=([^&#]+)/i);
+      if (inviteMatch && inviteMatch[1]) {
+        rawInput = decodeURIComponent(inviteMatch[1]).trim();
+      }
+      const token_hash = crypto.createHash('sha256').update(rawInput).digest('hex');
+      invitation = await HouseholdInvitation.findOne({
+        $or: [{ token_hash }, { invite_code: rawInput.toUpperCase() }],
+      });
     }
 
-    const token_hash = crypto.createHash('sha256').update(rawInput).digest('hex');
-    const invitation = await HouseholdInvitation.findOne({
-      $or: [{ token_hash }, { invite_code: rawInput.toUpperCase() }],
-      status: 'pending',
-    });
-
-    if (!invitation) {
-      return res.status(404).json({ success: false, message: 'Mã mời không hợp lệ hoặc đã được sử dụng.' });
+    const failure = await invitationFailure(invitation);
+    if (failure) {
+      return res.status(failure.status).json({ success: false, message: failure.message });
     }
 
-    if (invitation.expires_at < new Date()) {
-      invitation.status = 'expired';
-      await invitation.save();
-      return res.status(410).json({ success: false, message: 'Lời mời đã hết hạn.' });
+    const mismatch = inviteeMismatch(invitation, req.user);
+    if (mismatch) {
+      return res.status(mismatch.status).json({ success: false, message: mismatch.message });
     }
 
     // Kiểm tra user đã là thành viên chưa
@@ -515,6 +598,7 @@ router.post('/invitations/accept', requireAuth, async (req, res, next) => {
     }
 
     invitation.status = 'accepted';
+    invitation.accepted_at = new Date();
     await invitation.save();
 
     res.json({
@@ -545,10 +629,20 @@ router.get('/:id/invitations', requireAuth, async (req, res, next) => {
 
     const invitations = await HouseholdInvitation.find({
       household_id: householdId,
-      status: 'pending',
+      status: { $in: ['pending', 'accepted', 'rejected', 'cancelled', 'expired'] },
     }).sort({ created_at: -1 });
 
-    res.json({ success: true, data: invitations });
+    const now = new Date();
+    const visible = [];
+    for (const inv of invitations) {
+      if (inv.status === 'pending' && inv.expires_at < now) {
+        inv.status = 'expired';
+        await inv.save();
+      }
+      visible.push(inv);
+    }
+
+    res.json({ success: true, data: visible });
   } catch (error) {
     next(error);
   }
@@ -575,10 +669,93 @@ router.delete('/:id/invitations/:invitationId', requireAuth, async (req, res, ne
       return res.status(404).json({ success: false, message: 'Không tìm thấy lời mời.' });
     }
 
+    if (invitation.status === 'accepted') {
+      return res.status(409).json({
+        success: false,
+        message: 'Không thể thu hồi lời mời đã được chấp nhận.',
+      });
+    }
+
     invitation.status = 'cancelled';
     await invitation.save();
 
     res.json({ success: true, message: 'Đã hủy lời mời.' });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// @route   GET /api/households/invitations/mine
+// @desc    Lời mời email đang chờ của tài khoản đang đăng nhập
+router.get('/invitations/mine', requireAuth, async (req, res, next) => {
+  try {
+    const email = req.user.email.toLowerCase();
+    const memberships = await HouseholdMember.find({
+      user_id: req.user.id,
+      status: 'active',
+    });
+    const joinedHouseholdIds = new Set(memberships.map((m) => m.household_id));
+
+    const invitations = await HouseholdInvitation.find({
+      invited_email: email,
+      status: 'pending',
+    }).sort({ created_at: -1 });
+
+    const visible = [];
+    for (const invitation of invitations) {
+      if (joinedHouseholdIds.has(invitation.household_id)) continue;
+      if (invitation.expires_at < new Date()) {
+        invitation.status = 'expired';
+        await invitation.save();
+        continue;
+      }
+      visible.push(await presentInvitation(invitation));
+    }
+
+    res.json({ success: true, data: visible });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// @route   POST /api/households/invitations/reject
+// @desc    Người được mời qua email từ chối lời mời
+router.post('/invitations/reject', requireAuth, async (req, res, next) => {
+  try {
+    const { token, invitation_id } = req.body;
+    if (!token && !invitation_id) {
+      return res.status(400).json({ success: false, message: 'Vui lòng cung cấp lời mời cần từ chối.' });
+    }
+
+    const invitation = invitation_id
+      ? await HouseholdInvitation.findOne({ id: invitation_id })
+      : await HouseholdInvitation.findOne({
+          token_hash: crypto.createHash('sha256').update(token).digest('hex'),
+        });
+
+    const failure = await invitationFailure(invitation);
+    if (failure) {
+      return res.status(failure.status).json({ success: false, message: failure.message });
+    }
+
+    const invitedEmail = (invitation.invited_email || '').toLowerCase().trim();
+    if (!invitedEmail) {
+      return res.status(400).json({
+        success: false,
+        message: 'Lời mời qua liên kết chỉ cần đóng hộp thoại. Liên kết vẫn dùng được cho đến khi có người tham gia hoặc chủ hộ thu hồi.',
+      });
+    }
+    if (invitedEmail !== req.user.email.toLowerCase()) {
+      return res.status(403).json({
+        success: false,
+        message: 'Bạn không phải người nhận lời mời này.',
+      });
+    }
+
+    invitation.status = 'rejected';
+    await invitation.save();
+
+    res.json({ success: true, message: 'Đã từ chối lời mời.' });
   } catch (error) {
     next(error);
   }

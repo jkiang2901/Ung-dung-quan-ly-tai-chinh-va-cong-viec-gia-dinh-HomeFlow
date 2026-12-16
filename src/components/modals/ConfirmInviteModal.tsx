@@ -11,12 +11,14 @@ import {
 import { Home, ShieldCheck, UserCheck, X, Check, Users } from 'lucide-react-native';
 
 export interface InvitationInfo {
-  token: string;
+  token?: string;
+  invitation_id?: string;
   household_id: string;
   household_name: string;
   currency?: string;
   members_count?: number;
   invited_by_name: string;
+  invited_email?: string;
   role: string;
   role_label: string;
   expires_at?: string;
@@ -26,25 +28,64 @@ interface ConfirmInviteModalProps {
   visible: boolean;
   loading?: boolean;
   invitationInfo: InvitationInfo | null;
+  pendingCount?: number;
+  currentIndex?: number;
+  errorMsg?: string | null;
+  onClose: () => void;
   onConfirm: () => void;
   onReject: () => void;
+  onNextInvite?: () => void;
 }
 
 export const ConfirmInviteModal: React.FC<ConfirmInviteModalProps> = ({
   visible,
   loading = false,
   invitationInfo,
+  pendingCount = 1,
+  currentIndex = 0,
+  errorMsg = null,
+  onClose,
   onConfirm,
   onReject,
+  onNextInvite,
 }) => {
   if (!visible || !invitationInfo) return null;
 
+  const handleSafeClose = () => {
+    if (!loading) {
+      onClose();
+    }
+  };
+
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onReject}>
-      <TouchableWithoutFeedback onPress={onReject}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={handleSafeClose}>
+      <TouchableWithoutFeedback onPress={handleSafeClose}>
         <View style={styles.overlay}>
           <TouchableWithoutFeedback onPress={(e) => e.stopPropagation()}>
             <View style={styles.card}>
+              {/* Close button (chỉ đóng modal, giữ nguyên lời mời) */}
+              <TouchableOpacity
+                onPress={handleSafeClose}
+                disabled={loading}
+                style={styles.closeBtn}
+                accessibilityLabel="Đóng hộp thoại lời mời"
+              >
+                <X size={20} color="#64748B" />
+              </TouchableOpacity>
+
+              {pendingCount > 1 && (
+                <View style={styles.multiInviteBar}>
+                  <Text style={styles.multiInviteText}>
+                    Lời mời {currentIndex + 1} / {pendingCount}
+                  </Text>
+                  {onNextInvite && (
+                    <TouchableOpacity onPress={onNextInvite} disabled={loading}>
+                      <Text style={styles.nextInviteLink}>Xem lời mời khác ›</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              )}
+
               {/* Header Icon */}
               <View style={styles.topIconBox}>
                 <View style={styles.iconCircle}>
@@ -53,6 +94,12 @@ export const ConfirmInviteModal: React.FC<ConfirmInviteModalProps> = ({
               </View>
 
               <Text style={styles.title}>Lời mời gia nhập gia đình</Text>
+
+              {Boolean(errorMsg) && (
+                <View style={styles.errorBanner}>
+                  <Text style={styles.errorBannerText}>⚠️ {errorMsg}</Text>
+                </View>
+              )}
 
               {/* Household Detail Box */}
               <View style={styles.infoBox}>
@@ -130,6 +177,7 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   card: {
+    position: 'relative',
     backgroundColor: '#FFFFFF',
     borderRadius: 24,
     padding: 24,
@@ -141,6 +189,52 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.15,
     shadowRadius: 20,
     elevation: 8,
+  },
+  closeBtn: {
+    position: 'absolute',
+    top: 14,
+    right: 14,
+    padding: 6,
+    borderRadius: 16,
+    backgroundColor: '#F1F5F9',
+    zIndex: 2,
+  },
+  multiInviteBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    width: '100%',
+    backgroundColor: '#EFF6FF',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    marginBottom: 12,
+    paddingRight: 12,
+  },
+  multiInviteText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#1D4ED8',
+  },
+  nextInviteLink: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#056839',
+  },
+  errorBanner: {
+    width: '100%',
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 12,
+    padding: 10,
+    marginBottom: 12,
+  },
+  errorBannerText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#DC2626',
+    textAlign: 'center',
   },
   topIconBox: {
     marginBottom: 12,

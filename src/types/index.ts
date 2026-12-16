@@ -122,7 +122,7 @@ export interface FamilyInvitation {
   id: string;
   email: string;
   role: RoleType;
-  status: 'pending' | 'accepted' | 'rejected';
+  status: 'pending' | 'accepted' | 'rejected' | 'cancelled' | 'expired';
   createdAt: string;
   invitedBy: string;
 }

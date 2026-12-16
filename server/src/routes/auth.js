@@ -2,6 +2,9 @@ import express from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { Profile } from '../models/Profile.js';
+import { Household } from '../models/Household.js';
+import { HouseholdMember } from '../models/HouseholdMember.js';
+import { Account } from '../models/Account.js';
 import { requireAuth } from '../middleware/auth.js';
 import { AdminSetting } from '../models/AdminSetting.js';
 
@@ -70,6 +73,29 @@ router.post('/register', async (req, res, next) => {
       phone: phone ? phone.trim() : null,
       role: normalizedRole,
       timezone: timezone || 'Asia/Ho_Chi_Minh',
+    });
+
+    // Tự động tạo gia đình mặc định và quỹ chung cho tài khoản mới
+    const defaultHousehold = await Household.create({
+      name: `Gia đình của ${newProfile.display_name}`,
+      created_by: newProfile.id,
+      currency: 'VND',
+    });
+
+    await HouseholdMember.create({
+      household_id: defaultHousehold.id,
+      user_id: newProfile.id,
+      role: 'owner',
+      status: 'active',
+    });
+
+    await Account.create({
+      name: 'Quỹ gia đình chung',
+      type: 'bank',
+      initial_balance: 0,
+      currency: 'VND',
+      household_id: defaultHousehold.id,
+      owner_user_id: null,
     });
 
     const token = generateToken(newProfile.id, newProfile.email);

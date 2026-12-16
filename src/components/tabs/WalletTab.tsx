@@ -135,13 +135,7 @@ export const WalletTab: React.FC<WalletTabProps> = ({
   });
 
   // Danh sách các ví tiền cá nhân / ví con (độc lập hoàn toàn với Quỹ gia đình chung)
-  const personalWallets = wallets.filter(
-    (w) =>
-      w.active &&
-      w.type !== 'Quỹ chung' &&
-      !w.name.toLowerCase().includes('quỹ') &&
-      !w.name.toLowerCase().includes('quy')
-  );
+  const personalWallets = wallets.filter((w) => w.active && w.type !== 'Quỹ chung');
   const totalPersonalBalance = personalWallets.reduce((sum, w) => sum + (w.balance || 0), 0);
 
   const getWalletIcon = (type: string) => {
@@ -197,7 +191,7 @@ export const WalletTab: React.FC<WalletTabProps> = ({
       </View>
 
       {subTab === 'statistics' ? (
-        <StatisticsTab transactions={transactions} />
+        <StatisticsTab />
       ) : subTab === 'plans' ? (
         <ScrollView style={styles.container} contentContainerStyle={styles.content}>
           <View style={styles.planHeaderRow}>
@@ -867,5 +861,22 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2E8F0',
+  },
+  emptyBox: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 28,
+    paddingHorizontal: 16,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    gap: 10,
+  },
+  emptyText: {
+    fontSize: 13,
+    color: '#64748B',
+    textAlign: 'center',
+    lineHeight: 19,
   },
 });
