@@ -1,3 +1,4 @@
+import { withWalletWrite } from '../utils/walletWrite.js';
 import express from 'express';
 import { Account } from '../models/Account.js';
 import { Transaction } from '../models/Transaction.js';
@@ -240,6 +241,9 @@ router.get('/:id', requireAuth, async (req, res, next) => {
 router.post('/', requireAuth, async (req, res, next) => {
   try {
     const { name, type, initial_balance, currency, household_id } = req.body;
+    if (initial_balance !== undefined && (!Number.isFinite(Number(initial_balance)) || Number(initial_balance) < 0)) {
+      return res.status(400).json({ success: false, message: 'Số dư ban đầu không hợp lệ.' });
+    }
 
     if (!name) {
       return res.status(400).json({
@@ -296,6 +300,9 @@ router.post('/', requireAuth, async (req, res, next) => {
 router.put('/:id', requireAuth, async (req, res, next) => {
   try {
     const { name, type, initial_balance, currency, is_archived } = req.body;
+    if (initial_balance !== undefined && (!Number.isFinite(Number(initial_balance)) || Number(initial_balance) < 0)) {
+      return res.status(400).json({ success: false, message: 'Số dư ban đầu không hợp lệ.' });
+    }
 
     const account = await Account.findOne({ id: req.params.id });
     if (!account) {
@@ -320,7 +327,7 @@ router.put('/:id', requireAuth, async (req, res, next) => {
     if (currency !== undefined) account.currency = currency;
     if (is_archived !== undefined) account.is_archived = Boolean(is_archived);
 
-    await account.save();
+    await withWalletWrite(initial_balance === undefined ? [] : [account.id], () => account.save());
 
     const currentBalance = await getAccountBalance(account.id, account.initial_balance);
 

@@ -18,7 +18,7 @@ let sqliteDbInstance = null;
 
 export const getSqliteDb = () => {
   if (!sqliteDbInstance) {
-    sqliteDbInstance = new Database(SQLITE_DB_PATH);
+    sqliteDbInstance = new Database(process.env.NODE_ENV === 'test' ? ':memory:' : SQLITE_DB_PATH);
     // Bật foreign keys và WAL mode để hiệu năng cao nhất
     sqliteDbInstance.pragma('foreign_keys = ON');
     sqliteDbInstance.pragma('journal_mode = WAL');
