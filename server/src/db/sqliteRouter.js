@@ -1,3 +1,4 @@
+import { validateBalance, WalletError } from '../utils/walletWrite.js';
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -156,6 +157,15 @@ const getSqliteAccountBalance = (db, accountId, initialBalance = 0) => {
   return row && row.current_balance !== null ? Number(row.current_balance) : Number(initialBalance || 0);
 };
 
+// BEGIN IMMEDIATE serializes balance checks with other SQLite writers.
+function writeWallets(db, ids, write) {
+  db.transaction(() => {
+    const previous = ids.map(id => getSqliteAccountBalance(db, id));
+    write();
+    ids.forEach((id, index) => validateBalance(previous[index], getSqliteAccountBalance(db, id)));
+  }).immediate();
+}
+
 sqliteFallbackRouter.get('/accounts', requireSqliteAuth, (req, res) => {
   const db = getSqliteDb();
   const userId = req.user.id;
@@ -270,6 +280,9 @@ sqliteFallbackRouter.post('/accounts', requireSqliteAuth, (req, res) => {
   const id = uuidv4();
   const now = new Date().toISOString();
   const initBal = Number(initial_balance || 0);
+  if (!Number.isFinite(initBal) || initBal < 0) {
+    throw new WalletError('Số dư ban đầu không hợp lệ.');
+  }
 
   db.prepare(`
     INSERT INTO accounts (id, owner_user_id, household_id, name, type, initial_balance, currency, is_archived, created_at)
@@ -317,12 +330,17 @@ sqliteFallbackRouter.put('/accounts/:id', requireSqliteAuth, (req, res) => {
   const nextName = name !== undefined ? name : access.account.name;
   const nextType = type !== undefined ? type : access.account.type;
   const nextInitial = initial_balance !== undefined ? Number(initial_balance) : access.account.initial_balance;
+  if (!Number.isFinite(nextInitial) || nextInitial < 0) {
+    throw new WalletError('Số dư ban đầu không hợp lệ.');
+  }
   const nextCurrency = currency !== undefined ? currency : access.account.currency;
   const nextArchived = is_archived !== undefined ? (is_archived ? 1 : 0) : access.account.is_archived;
 
-  db.prepare(`
-    UPDATE accounts SET name = ?, type = ?, initial_balance = ?, currency = ?, is_archived = ? WHERE id = ?
-  `).run(nextName, nextType, nextInitial, nextCurrency, nextArchived, access.account.id);
+  writeWallets(db, [access.account.id], () => {
+    db.prepare(`
+      UPDATE accounts SET name = ?, type = ?, initial_balance = ?, currency = ?, is_archived = ? WHERE id = ?
+    `).run(nextName, nextType, nextInitial, nextCurrency, nextArchived, access.account.id);
+  });
 
   const balance = getSqliteAccountBalance(db, access.account.id, nextInitial);
   return res.json({
@@ -661,7 +679,7 @@ sqliteFallbackRouter.post('/transactions', requireSqliteAuth, (req, res) => {
   }
 
   const parsedAmount = Number(amount);
-  if (isNaN(parsedAmount) || parsedAmount <= 0) {
+  if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
     return res.status(400).json({ success: false, message: 'Số tiền giao dịch (amount) phải là số dương lớn hơn 0.' });
   }
   if (!['income', 'expense'].includes(type)) {
@@ -700,21 +718,23 @@ sqliteFallbackRouter.post('/transactions', requireSqliteAuth, (req, res) => {
 
   const prof = db.prepare(`SELECT display_name FROM profiles WHERE id = ?`).get(req.user.id);
 
-  db.prepare(`
-    INSERT INTO transactions (id, account_id, category_id, user_id, household_id, amount, type, note, transaction_date, is_transfer, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
-  `).run(
-    id,
-    account_id,
-    finalCategoryId,
-    req.user.id,
-    access.account.household_id || null,
-    parsedAmount,
-    type,
-    typeof note === 'string' ? note.trim() : '',
-    now,
-    now
-  );
+  writeWallets(db, [account_id], () => {
+    db.prepare(`
+      INSERT INTO transactions (id, account_id, category_id, user_id, household_id, amount, type, note, transaction_date, is_transfer, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+    `).run(
+      id,
+      account_id,
+      finalCategoryId,
+      req.user.id,
+      access.account.household_id || null,
+      parsedAmount,
+      type,
+      typeof note === 'string' ? note.trim() : '',
+      now,
+      now
+    );
+  });
 
   const currentBalance = getSqliteAccountBalance(db, account_id, access.account.initial_balance);
 
@@ -753,12 +773,17 @@ sqliteFallbackRouter.delete('/transactions/:id', requireSqliteAuth, (req, res) =
     return res.status(403).json({ success: false, message: 'Bạn không có quyền xóa giao dịch này.' });
   }
 
-  if (tx.transfer_id) {
-    db.prepare(`DELETE FROM transactions WHERE transfer_id = ?`).run(tx.transfer_id);
-    db.prepare(`DELETE FROM transaction_transfers WHERE id = ?`).run(tx.transfer_id);
-  } else {
-    db.prepare(`DELETE FROM transactions WHERE id = ?`).run(tx.id);
-  }
+  const affectedIds = tx.transfer_id
+    ? db.prepare('SELECT account_id FROM transactions WHERE transfer_id = ?').all(tx.transfer_id).map(row => row.account_id)
+    : [tx.account_id];
+  writeWallets(db, affectedIds, () => {
+    if (tx.transfer_id) {
+      db.prepare(`DELETE FROM transactions WHERE transfer_id = ?`).run(tx.transfer_id);
+      db.prepare(`DELETE FROM transaction_transfers WHERE id = ?`).run(tx.transfer_id);
+    } else {
+      db.prepare(`DELETE FROM transactions WHERE id = ?`).run(tx.id);
+    }
+  });
 
   const updatedBalance = getSqliteAccountBalance(db, tx.account_id, access.account?.initial_balance);
   return res.json({
@@ -775,8 +800,11 @@ sqliteFallbackRouter.post('/transactions/transfer', requireSqliteAuth, (req, res
     return res.status(400).json({ success: false, message: 'Thiếu thông tin chuyển tiền' });
   }
   const parsedAmount = Number(amount);
-  const parsedFee = Number(fee) || 0;
-  if (isNaN(parsedAmount) || parsedAmount <= 0) {
+  const parsedFee = Number(fee);
+  if (!Number.isFinite(parsedAmount + parsedFee) || parsedFee < 0) {
+    return res.status(400).json({ success: false, message: 'Số tiền hoặc phí chuyển không hợp lệ.' });
+  }
+  if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
     return res.status(400).json({ success: false, message: 'Số tiền chuyển phải là số dương lớn hơn 0.' });
   }
   if (from_account_id === to_account_id) {
@@ -795,7 +823,7 @@ sqliteFallbackRouter.post('/transactions/transfer', requireSqliteAuth, (req, res
   const txOutId = uuidv4();
   const txInId = uuidv4();
 
-  const tx = db.transaction(() => {
+  writeWallets(db, [from_account_id, to_account_id], () => {
     // 1. Giao dịch trừ tiền ví gửi
     db.prepare(`
       INSERT INTO transactions (id, account_id, user_id, household_id, amount, type, note, transaction_date, is_transfer, transfer_id, created_at)
@@ -834,8 +862,6 @@ sqliteFallbackRouter.post('/transactions/transfer', requireSqliteAuth, (req, res
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(transferId, from_account_id, to_account_id, parsedAmount, parsedFee, req.user.id, note || '', now, now);
   });
-
-  tx();
 
   const from_balance = getSqliteAccountBalance(db, from_account_id, fromAccess.account.initial_balance);
   const to_balance = getSqliteAccountBalance(db, to_account_id, toAccess.account.initial_balance);

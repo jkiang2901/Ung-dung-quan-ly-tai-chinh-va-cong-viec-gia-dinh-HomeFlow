@@ -897,70 +897,14 @@ export function App() {
           showToastMessage(`✅ Đã chuyển ${data.amount.toLocaleString('vi-VN')} đ từ ${sourceW.name} đến ${destW.name}`);
           return;
         }
+        showToastMessage('⚠️ Máy chủ không xác nhận giao dịch chuyển tiền.');
       } catch (err: any) {
-        console.warn('Lỗi chuyển tiền backend, chuyển local:', err);
+        showToastMessage(err?.message || '⚠️ Không thể xác nhận giao dịch chuyển tiền.');
+        await fetchBackendData(true);
       }
-    } else if (isSourceFund && !isDestFund) {
-      // Quỹ ảo -> ví cá nhân thật: ghi nhận giao dịch income vào ví đích trên backend
-      try {
-        await api.transactions.create({
-          account_id: destW.id,
-          amount: data.amount,
-          type: 'income',
-          category: 'Chuyển từ quỹ',
-          note: data.note || `Nhận chuyển từ Quỹ gia đình chung`,
-        });
-      } catch (err) {
-        console.warn('Lỗi đồng bộ chuyển từ quỹ lên backend:', err);
-      }
-    } else if (!isSourceFund && isDestFund) {
-      // Ví cá nhân thật -> quỹ ảo: ghi nhận giao dịch expense từ ví nguồn trên backend
-      try {
-        await api.transactions.create({
-          account_id: sourceW.id,
-          amount: data.amount,
-          type: 'expense',
-          category: 'Đóng góp quỹ',
-          note: data.note || `Chuyển vào Quỹ gia đình chung`,
-        });
-      } catch (err) {
-        console.warn('Lỗi đồng bộ chuyển vào quỹ lên backend:', err);
-      }
+    } else {
+      showToastMessage('⚠️ Chưa xác định được quỹ chung. Vui lòng kiểm tra kết nối và thử lại.');
     }
-
-    // Cập nhật số dư local cho cả Quỹ chung và Ví cá nhân
-    if (isSourceFund) {
-      setFamilyFundBalance(Math.max(0, fundBalance - data.amount));
-    }
-    if (isDestFund) {
-      setFamilyFundBalance(fundBalance + data.amount);
-    }
-
-    setWallets((prev) =>
-      prev.map((w) => {
-        if (!isSourceFund && w.id === sourceW.id) return { ...w, balance: w.balance - data.amount };
-        if (!isDestFund && w.id === destW.id) return { ...w, balance: w.balance + data.amount };
-        return w;
-      })
-    );
-
-    const localTx: Transaction = {
-      id: `tx-${Date.now()}`,
-      title: data.note || (isDestFund ? `Góp quỹ gia đình` : `Chuyển ví: ${sourceW.name} ➔ ${destW.name}`),
-      user: currentUser?.name || 'Tôi',
-      time: 'Vừa xong',
-      amount: data.amount,
-      type: isDestFund ? 'contribution' : 'transfer',
-      category: isDestFund ? 'Đóng góp quỹ' : 'Chuyển ví',
-      iconType: 'transfer',
-      sourceWalletId: sourceW.id,
-      sourceWalletName: sourceW.name,
-      destinationWalletId: destW.id,
-      destinationWalletName: destW.name,
-    };
-    setTransactions((prev) => [localTx, ...prev]);
-
-    showToastMessage(`✅ Đã chuyển ${data.amount.toLocaleString('vi-VN')} đ từ ${sourceW.name} đến ${destW.name}`);
   };
 
   // 6. NẠP QUỸ CHUNG (Lưu vào MongoDB Atlas - Quỹ chung ĐỘC LẬP)
