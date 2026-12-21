@@ -1,3 +1,4 @@
+import { withWalletWrite } from '../utils/walletWrite.js';
 import express from 'express';
 import { Debt } from '../models/Debt.js';
 import { Account } from '../models/Account.js';
@@ -77,7 +78,7 @@ router.post('/', requireAuth, async (req, res, next) => {
     }
 
     const parsedAmount = Number(amount);
-    if (isNaN(parsedAmount) || parsedAmount <= 0) {
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
       return res.status(400).json({
         success: false,
         message: 'Số tiền công nợ phải lớn hơn 0.',
@@ -96,37 +97,40 @@ router.post('/', requireAuth, async (req, res, next) => {
       if (!isNaN(d.getTime())) parsedDueDate = d;
     }
 
-    const newDebt = await Debt.create({
-      user_id: req.user.id,
-      type,
-      person_name: person_name.trim(),
-      phone_number: phone_number ? phone_number.trim() : '',
-      amount: parsedAmount,
-      paid_amount: 0,
-      start_date: parsedStartDate,
-      due_date: parsedDueDate,
-      note: note ? note.trim() : '',
-      status: 'pending',
-      wallet_id: wallet_id || null,
-    });
+    const newDebt = await withWalletWrite(affect_wallet && wallet_id ? [wallet_id] : [], async () => {
+      const newDebt = await Debt.create({
+        user_id: req.user.id,
+        type,
+        person_name: person_name.trim(),
+        phone_number: phone_number ? phone_number.trim() : '',
+        amount: parsedAmount,
+        paid_amount: 0,
+        start_date: parsedStartDate,
+        due_date: parsedDueDate,
+        note: note ? note.trim() : '',
+        status: 'pending',
+        wallet_id: wallet_id || null,
+      });
 
-    // Nếu người dùng chọn ảnh hưởng ví (affect_wallet = true):
-    // Cho vay -> trừ tiền ví (expense), Đi vay -> cộng tiền ví (income)
-    if (affect_wallet && wallet_id) {
-      const account = await Account.findOne({ id: wallet_id });
-      if (account) {
-        await Transaction.create({
-          account_id: wallet_id,
-          user_id: req.user.id,
-          amount: parsedAmount,
-          type: type === 'lend' ? 'expense' : 'income',
-          note: type === 'lend'
-            ? `Cho ${person_name.trim()} vay tiền: ${note || ''}`.trim()
-            : `Vay tiền từ ${person_name.trim()}: ${note || ''}`.trim(),
-          transaction_date: parsedStartDate,
-        });
+      // Nếu người dùng chọn ảnh hưởng ví (affect_wallet = true):
+      // Cho vay -> trừ tiền ví (expense), Đi vay -> cộng tiền ví (income)
+      if (affect_wallet && wallet_id) {
+        const account = await Account.findOne({ id: wallet_id });
+        if (account) {
+          await Transaction.create({
+            account_id: wallet_id,
+            user_id: req.user.id,
+            amount: parsedAmount,
+            type: type === 'lend' ? 'expense' : 'income',
+            note: type === 'lend'
+              ? `Cho ${person_name.trim()} vay tiền: ${note || ''}`.trim()
+              : `Vay tiền từ ${person_name.trim()}: ${note || ''}`.trim(),
+            transaction_date: parsedStartDate,
+          });
+        }
       }
-    }
+      return newDebt;
+    });
 
     res.status(201).json({
       success: true,
@@ -156,7 +160,7 @@ router.post('/:id/pay', requireAuth, async (req, res, next) => {
     }
 
     const payAmount = Number(amount);
-    if (isNaN(payAmount) || payAmount <= 0) {
+    if (!Number.isFinite(payAmount) || payAmount <= 0) {
       return res.status(400).json({
         success: false,
         message: 'Số tiền thanh toán phải lớn hơn 0.',
@@ -188,26 +192,28 @@ router.post('/:id/pay', requireAuth, async (req, res, next) => {
       debt.status = 'partial';
     }
 
-    await debt.save();
+    await withWalletWrite(affect_wallet && wallet_id ? [wallet_id] : [], async () => {
+      await debt.save();
 
-    // Nếu chọn ảnh hưởng số dư ví:
-    // Thu nợ (lend) -> tiền cộng vào ví (income)
-    // Trả nợ (borrow) -> tiền trừ khỏi ví (expense)
-    if (affect_wallet && wallet_id) {
-      const account = await Account.findOne({ id: wallet_id });
-      if (account) {
-        await Transaction.create({
-          account_id: wallet_id,
-          user_id: req.user.id,
-          amount: payAmount,
-          type: debt.type === 'lend' ? 'income' : 'expense',
-          note: debt.type === 'lend'
-            ? `Thu nợ từ ${debt.person_name}: ${note || ''}`.trim()
-            : `Trả nợ cho ${debt.person_name}: ${note || ''}`.trim(),
-          transaction_date: new Date(),
-        });
+      // Nếu chọn ảnh hưởng số dư ví:
+      // Thu nợ (lend) -> tiền cộng vào ví (income)
+      // Trả nợ (borrow) -> tiền trừ khỏi ví (expense)
+      if (affect_wallet && wallet_id) {
+        const account = await Account.findOne({ id: wallet_id });
+        if (account) {
+          await Transaction.create({
+            account_id: wallet_id,
+            user_id: req.user.id,
+            amount: payAmount,
+            type: debt.type === 'lend' ? 'income' : 'expense',
+            note: debt.type === 'lend'
+              ? `Thu nợ từ ${debt.person_name}: ${note || ''}`.trim()
+              : `Trả nợ cho ${debt.person_name}: ${note || ''}`.trim(),
+            transaction_date: new Date(),
+          });
+        }
       }
-    }
+    });
 
     res.json({
       success: true,

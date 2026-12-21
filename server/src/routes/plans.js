@@ -1,3 +1,4 @@
+import { withWalletWrite } from '../utils/walletWrite.js';
 import express from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { SpendingPlan } from '../models/SpendingPlan.js';
@@ -120,24 +121,28 @@ router.post('/:id/pay', requireAuth, async (req, res, next) => {
       type: 'expense',
     });
 
-    const tx = await Transaction.create({
-      account_id: account.id,
-      category_id: categoryDoc ? categoryDoc.id : null,
-      user_id: req.user.id,
-      household_id: account.household_id || plan.household_id || null,
-      amount: plan.amount,
-      type: 'expense',
-      note: `[Kế hoạch] ${plan.title}${plan.note ? ` - ${plan.note}` : ''}`,
-      transaction_date: new Date(),
-    });
+    const nextDue = plan.frequency === 'once' ? null : advanceDueDate(plan.next_due_date, plan.frequency);
+    const tx = await withWalletWrite([account.id], async () => {
+      const tx = await Transaction.create({
+        account_id: account.id,
+        category_id: categoryDoc ? categoryDoc.id : null,
+        user_id: req.user.id,
+        household_id: account.household_id || plan.household_id || null,
+        amount: plan.amount,
+        type: 'expense',
+        note: `[Kế hoạch] ${plan.title}${plan.note ? ` - ${plan.note}` : ''}`,
+        transaction_date: new Date(),
+      });
 
-    plan.last_paid_at = new Date();
-    if (plan.frequency === 'once') {
-      plan.is_active = false;
-    } else {
-      plan.next_due_date = advanceDueDate(plan.next_due_date, plan.frequency);
-    }
-    await plan.save();
+      plan.last_paid_at = new Date();
+      if (plan.frequency === 'once') {
+        plan.is_active = false;
+      } else {
+        plan.next_due_date = nextDue;
+      }
+      await plan.save();
+      return tx;
+    });
 
     res.json({
       success: true,
