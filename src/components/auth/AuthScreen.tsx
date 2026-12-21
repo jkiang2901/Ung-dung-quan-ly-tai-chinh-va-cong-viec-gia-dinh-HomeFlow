@@ -155,13 +155,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess, inviteIn
 
     setLoading(true);
     try {
-      const role: RoleType = regRole;
+      const role: RoleType = 'OWNER';
       const res = await api.auth.register({
         email: regEmail.trim(),
         password: regPassword,
         display_name: regName.trim(),
         phone: regPhone.trim() || undefined,
-        role: role.toLowerCase(),
+        role: 'owner',
       });
 
       api.setToken(res.token);
@@ -434,23 +434,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess, inviteIn
                     keyboardType="phone-pad"
                   />
                 </View>
-              </View>
-
-              <View style={styles.fieldGroup}>
-                <Text style={styles.inputLabel}>Vai trò trong gia đình</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.roleScrollView}>
-                  {roles.map((role) => (
-                    <TouchableOpacity
-                      key={role}
-                      onPress={() => setRegRole(role)}
-                      style={[styles.roleChip, regRole === role && styles.roleChipActive]}
-                    >
-                      <Text style={[styles.roleChipText, regRole === role && styles.roleChipTextActive]}>
-                        {getRoleLabel(role)}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
               </View>
 
               <View style={styles.fieldGroup}>

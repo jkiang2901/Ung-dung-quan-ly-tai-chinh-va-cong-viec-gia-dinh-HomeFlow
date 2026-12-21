@@ -24,7 +24,6 @@ export const Header: React.FC<HeaderProps> = ({
   currentUser,
   onLogout,
   title = 'Tổng quan hệ thống',
-  subtitle = 'Dữ liệu thời gian thực từ MongoDB Atlas',
 }) => {
   const [showNotifications, setShowNotifications] = useState(false);
   const [notifications, setNotifications] = useState<AdminNotification[]>([]);
@@ -57,16 +56,11 @@ export const Header: React.FC<HeaderProps> = ({
 
         <div>
           <h1 className="text-lg font-extrabold text-slate-900 tracking-tight">{title}</h1>
-          <p className="text-xs text-slate-500 hidden sm:block">{subtitle}</p>
         </div>
       </div>
 
-      {/* Center: Privacy notice */}
-      <div className="hidden md:flex items-center flex-1 max-w-md mx-8">
-        <span className="text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl">
-          Chế độ bảo mật: Không truy cập thông tin cá nhân người dùng
-        </span>
-      </div>
+      {/* Center spacer */}
+      <div className="hidden md:flex flex-1" />
 
       {/* Right: Actions & User Info */}
       <div className="flex items-center gap-3">

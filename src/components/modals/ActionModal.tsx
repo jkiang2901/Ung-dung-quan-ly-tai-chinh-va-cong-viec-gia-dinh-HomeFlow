@@ -1135,6 +1135,9 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 14,

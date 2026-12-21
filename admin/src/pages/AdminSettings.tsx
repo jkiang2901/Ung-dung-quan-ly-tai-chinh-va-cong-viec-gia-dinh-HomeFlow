@@ -96,9 +96,6 @@ export const AdminSettings: React.FC = () => {
             <Settings className="w-8 h-8 text-blue-600" />
             Cài Đặt Hệ Thống Admin
           </h1>
-          <p className="text-slate-500 text-sm mt-1">
-            Quản lý tham số toàn hệ thống, bảo mật phân quyền, cấu hình thông báo và sao lưu cơ sở dữ liệu.
-          </p>
         </div>
 
         <button

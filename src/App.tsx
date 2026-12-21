@@ -1428,6 +1428,23 @@ export function App() {
     }
   };
 
+  const handleRemoveMember = async (memberId: string, memberName: string): Promise<boolean> => {
+    if (!currentHouseholdId) return false;
+    try {
+      const res = await api.households.removeMember(currentHouseholdId, memberId);
+      if (res.success) {
+        setMembers((prev) => prev.filter((m) => m.id !== memberId));
+        showToastMessage(`✅ Đã xóa ${memberName} khỏi gia đình`);
+        return true;
+      }
+      showToastMessage(`⚠️ ${res.message || 'Không thể xóa thành viên'}`);
+      return false;
+    } catch (err: any) {
+      showToastMessage(`⚠️ ${err?.message || 'Không thể xóa thành viên'}`);
+      return false;
+    }
+  };
+
   const handleRejectInvitation = async () => {
     if (!pendingInvitation || isAcceptingRef.current || isRejectingRef.current) return;
     const targetInvite = pendingInvitation;
@@ -1862,9 +1879,11 @@ export function App() {
         return (
           <FamilyTab
             members={members}
+            currentUserId={currentUser?.id}
             userRole={userRole}
             onOpenInviteModal={() => setInviteModalVisible(true)}
             onJoinByCode={handleJoinByCode}
+            onRemoveMember={handleRemoveMember}
           />
         );
 
@@ -1934,31 +1953,7 @@ export function App() {
                 ? 'Thống Kê'
                 : 'Gia Đình'
             }
-            unreadCount={
-              incomingInvitations.length +
-              (dismissedUrlInvite && !incomingInvitations.some((i) => i.household_id === dismissedUrlInvite.household_id) ? 1 : 0)
-            }
             onLogoClick={() => setShowSplash(true)}
-            onOpenNotifications={async () => {
-              setInviteModalError(null);
-              if (incomingInvitations.length > 0) {
-                setPendingInvitation(incomingInvitations[0]);
-                return;
-              }
-              if (dismissedUrlInvite) {
-                setPendingInvitation(dismissedUrlInvite);
-                return;
-              }
-              const storedToken =
-                typeof window !== 'undefined' && window.localStorage
-                  ? window.localStorage.getItem('homeflow_pending_invite_token')
-                  : null;
-              if (storedToken) {
-                const reloaded = await loadInviteFromToken(storedToken, true);
-                if (reloaded) return;
-              }
-              showToastMessage('Bạn không có thông báo mới!');
-            }}
             onLogout={handleLogout}
             onOpenFamily={() => setActiveTab('family')}
             onOpenProfile={() => setEditProfileVisible(true)}

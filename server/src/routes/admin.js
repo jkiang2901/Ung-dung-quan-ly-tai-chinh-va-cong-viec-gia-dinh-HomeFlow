@@ -17,7 +17,7 @@ const router = express.Router();
 router.use(requireAuth, requireAdmin);
 
 const dateLabel = (value) => (value ? new Date(value).toISOString() : '');
-const profileLabel = (profile) => profile?.display_name || profile?.email || 'KhÃƒÂ´ng rÃƒÂµ';
+const profileLabel = (profile) => profile?.display_name || profile?.email || 'KhÒ´ng rÒµ';
 const boundedLimit = (value, fallback = 5000) => {
   const limit = Number.parseInt(value, 10);
   return Number.isInteger(limit) && limit > 0 ? Math.min(limit, 20000) : fallback;
@@ -44,7 +44,7 @@ router.get('/overview', async (req, res, next) => {
       SupportRequest.countDocuments({ status: { $in: ['pending', 'in_progress'] } }),
     ]);
 
-    // ChÃ¡Â»â€° thÃ¡Â»â€˜ng kÃƒÂª nhÃ¡Â»Â¯ng ngÃ†Â°Ã¡Â»Âi dÃƒÂ¹ng thÃ¡Â»Â±c sÃ¡Â»Â± sÃ¡Â»Â­ dÃ¡Â»Â¥ng dÃ¡Â»â€¹ch vÃ¡Â»Â¥ (khÃƒÂ´ng tÃƒÂ­nh admin, cÃƒÂ³ giao dÃ¡Â»â€¹ch / viÃ¡Â»â€¡c nhÃƒÂ  / cÃƒÂ´ng nÃ¡Â»Â£)
+    // Chá»⬰ thá»��ng kÒª nhá»¯ng ng� °á»i dÒ¹ng thá»±c sá»± sá»­ dá»¥ng dá»⬹ch vá»¥ (khÒ´ng tÒ­nh admin, cÒ³ giao dá»⬹ch / viá»⬡c nhÒ  / cÒ´ng ná»£)
     const activeServiceUserIds = new Set([
       ...transactions.map((t) => t.user_id).filter(Boolean),
       ...tasks.map((t) => t.user_id).filter(Boolean),
@@ -81,7 +81,7 @@ router.get('/overview', async (req, res, next) => {
     ]);
     const overdueDebts = debts.filter((debt) => debt.status !== 'completed' && debt.due_date && new Date(debt.due_date) < now).length;
 
-    // LÃ†Â°u lÃ†Â°Ã¡Â»Â£ng sÃ¡Â»Â­ dÃ¡Â»Â¥ng dÃ¡Â»â€¹ch vÃ¡Â»Â¥ 7 ngÃƒÂ y gÃ¡ÂºÂ§n nhÃ¡ÂºÂ¥t (khÃƒÂ´ng xuÃ¡ÂºÂ¥t thÃƒÂ´ng tin cÃƒÂ¡ nhÃƒÂ¢n)
+    // L� °u l� °á»£ng sá»­ dá»¥ng dá»⬹ch vá»¥ 7 ngÒ y gáº§n nháº¥t (khÒ´ng xuáº¥t thÒ´ng tin cÒ¡ nhÒ¢n)
     const trafficDays = Array.from({ length: 7 }, (_, i) => {
       const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6 + i);
       const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -144,11 +144,11 @@ router.get('/settings', async (req, res, next) => {
 router.put('/settings', async (req, res, next) => {
   try {
     if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body) || Object.keys(req.body).length > 50) {
-      return res.status(400).json({ success: false, message: 'CÃ¡ÂºÂ¥u hÃƒÂ¬nh khÃƒÂ´ng hÃ¡Â»Â£p lÃ¡Â»â€¡.' });
+      return res.status(400).json({ success: false, message: 'Cáº¥u hÒ¬nh khÒ´ng há»£p lá»⬡.' });
     }
     const allowedSections = new Set(['general', 'security', 'notifications']);
     if (Object.keys(req.body).some((key) => !allowedSections.has(key))) {
-      return res.status(400).json({ success: false, message: 'CÃƒÂ³ nhÃƒÂ³m cÃ¡ÂºÂ¥u hÃƒÂ¬nh khÃƒÂ´ng Ã„â€˜Ã†Â°Ã¡Â»Â£c hÃ¡Â»â€” trÃ¡Â»Â£.' });
+      return res.status(400).json({ success: false, message: 'CÒ³ nhÒ³m cáº¥u hÒ¬nh khÒ´ng ���� °á»£c há»� trá»£.' });
     }
     const allowedFields = {
       general: new Set(['systemName', 'supportEmail', 'currency', 'timezone', 'language']),
@@ -158,39 +158,39 @@ router.put('/settings', async (req, res, next) => {
     for (const [section, values] of Object.entries(req.body)) {
       if (!values || typeof values !== 'object' || Array.isArray(values)
         || Object.keys(values).some((key) => !allowedFields[section].has(key))) {
-        return res.status(400).json({ success: false, message: `NhÃƒÂ³m cÃ¡ÂºÂ¥u hÃƒÂ¬nh ${section} khÃƒÂ´ng hÃ¡Â»Â£p lÃ¡Â»â€¡.` });
+        return res.status(400).json({ success: false, message: `NhÒ³m cáº¥u hÒ¬nh ${section} khÒ´ng há»£p lá»⬡.` });
       }
     }
     if (req.body.general) {
       const { systemName, supportEmail, currency, timezone, language } = req.body.general;
       if (systemName !== undefined && (typeof systemName !== 'string' || !systemName.trim() || systemName.length > 100)) {
-        return res.status(400).json({ success: false, message: 'TÃƒÂªn hÃ¡Â»â€¡ thÃ¡Â»â€˜ng phÃ¡ÂºÂ£i dÃƒÂ i 1-100 kÃƒÂ½ tÃ¡Â»Â±.' });
+        return res.status(400).json({ success: false, message: 'TÒªn há»⬡ thá»��ng pháº£i dÒ i 1-100 kÒ½ tá»±.' });
       }
       if (supportEmail !== undefined && (typeof supportEmail !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(supportEmail))) {
-        return res.status(400).json({ success: false, message: 'Email hÃ¡Â»â€” trÃ¡Â»Â£ khÃƒÂ´ng hÃ¡Â»Â£p lÃ¡Â»â€¡.' });
+        return res.status(400).json({ success: false, message: 'Email há»� trá»£ khÒ´ng há»£p lá»⬡.' });
       }
       if (currency !== undefined && (typeof currency !== 'string' || !/^[A-Za-z]{3}$/.test(currency))) {
-        return res.status(400).json({ success: false, message: 'MÃƒÂ£ tiÃ¡Â»Ân tÃ¡Â»â€¡ phÃ¡ÂºÂ£i gÃ¡Â»â€œm 3 kÃƒÂ½ tÃ¡Â»Â±.' });
+        return res.status(400).json({ success: false, message: 'MÒ£ tiá»n tá»⬡ pháº£i gá»�Sm 3 kÒ½ tá»±.' });
       }
       if ([timezone, language].some((value) => value !== undefined && (typeof value !== 'string' || value.length > 100))) {
-        return res.status(400).json({ success: false, message: 'MÃƒÂºi giÃ¡Â»Â hoÃ¡ÂºÂ·c ngÃƒÂ´n ngÃ¡Â»Â¯ khÃƒÂ´ng hÃ¡Â»Â£p lÃ¡Â»â€¡.' });
+        return res.status(400).json({ success: false, message: 'MÒºi giá» hoáº·c ngÒ´n ngá»¯ khÒ´ng há»£p lá»⬡.' });
       }
     }
     const security = req.body.security;
     if (security) {
       if (security.twoFactorAuth !== undefined && typeof security.twoFactorAuth !== 'boolean') {
-        return res.status(400).json({ success: false, message: 'twoFactorAuth phÃ¡ÂºÂ£i lÃƒÂ  true hoÃ¡ÂºÂ·c false.' });
+        return res.status(400).json({ success: false, message: 'twoFactorAuth pháº£i lÒ  true hoáº·c false.' });
       }
       if (security.twoFactorAuth === true) {
-        return res.status(501).json({ success: false, message: 'ChÃ†Â°a thÃ¡Â»Æ’ bÃ¡ÂºÂ­t 2FA: hÃ¡Â»â€¡ thÃ¡Â»â€˜ng chÃ†Â°a tÃƒÂ­ch hÃ¡Â»Â£p nhÃƒÂ  cung cÃ¡ÂºÂ¥p TOTP.' });
+        return res.status(501).json({ success: false, message: 'Ch� °a thá»� báº­t 2FA: há»⬡ thá»��ng ch� °a tÒ­ch há»£p nhÒ  cung cáº¥p TOTP.' });
       }
       const limit = Number(security.maxLoginAttempts);
       if (security.maxLoginAttempts !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 20)) {
-        return res.status(400).json({ success: false, message: 'SÃ¡Â»â€˜ lÃ¡ÂºÂ§n Ã„â€˜Ã„Æ’ng nhÃ¡ÂºÂ­p sai phÃ¡ÂºÂ£i tÃ¡Â»Â« 1 Ã„â€˜Ã¡ÂºÂ¿n 20.' });
+        return res.status(400).json({ success: false, message: 'Sá»�� láº§n �����ng nháº­p sai pháº£i tá»« 1 ���áº¿n 20.' });
       }
       const timeout = Number(security.sessionTimeout);
       if (security.sessionTimeout !== undefined && (!Number.isInteger(timeout) || timeout < 1 || timeout > 1440)) {
-        return res.status(400).json({ success: false, message: 'ThÃ¡Â»Âi hÃ¡ÂºÂ¡n phiÃƒÂªn phÃ¡ÂºÂ£i tÃ¡Â»Â« 1 Ã„â€˜Ã¡ÂºÂ¿n 1440 phÃƒÂºt.' });
+        return res.status(400).json({ success: false, message: 'Thá»i háº¡n phiÒªn pháº£i tá»« 1 ���áº¿n 1440 phÒºt.' });
       }
       if (security.ipWhitelist !== undefined) {
         const addresses = String(security.ipWhitelist).split(',').map((item) => item.trim()).filter(Boolean);
@@ -200,15 +200,15 @@ router.put('/settings', async (req, res, next) => {
           const validIp = chunks.length === 4 && chunks.every((chunk) => /^\d{1,3}$/.test(chunk) && Number(chunk) <= 255);
           return validIp && (prefix === undefined || (/^\d{1,2}$/.test(prefix) && Number(prefix) <= 32));
         });
-        if (!valid) return res.status(400).json({ success: false, message: 'Danh sÃƒÂ¡ch IP chÃ¡Â»â€° nhÃ¡ÂºÂ­n IPv4 vÃƒÂ  CIDR hÃ¡Â»Â£p lÃ¡Â»â€¡, phÃƒÂ¢n cÃƒÂ¡ch bÃ¡ÂºÂ±ng dÃ¡ÂºÂ¥u phÃ¡ÂºÂ©y.' });
+        if (!valid) return res.status(400).json({ success: false, message: 'Danh sÒ¡ch IP chá»⬰ nháº­n IPv4 vÒ  CIDR há»£p lá»⬡, phÒ¢n cÒ¡ch báº±ng dáº¥u pháº©y.' });
       }
     }
     const notifications = req.body.notifications;
     if (notifications && Object.values(notifications).some((enabled) => typeof enabled !== 'boolean')) {
-      return res.status(400).json({ success: false, message: 'CÃ¡ÂºÂ¥u hÃƒÂ¬nh thÃƒÂ´ng bÃƒÂ¡o phÃ¡ÂºÂ£i lÃƒÂ  true hoÃ¡ÂºÂ·c false.' });
+      return res.status(400).json({ success: false, message: 'Cáº¥u hÒ¬nh thÒ´ng bÒ¡o pháº£i lÒ  true hoáº·c false.' });
     }
     if (notifications && Object.values(notifications).some((enabled) => enabled === true)) {
-      return res.status(501).json({ success: false, message: 'ChÃ†Â°a thÃ¡Â»Æ’ bÃ¡ÂºÂ­t email/push/webhook: hÃ¡Â»â€¡ thÃ¡Â»â€˜ng chÃ†Â°a cÃ¡ÂºÂ¥u hÃƒÂ¬nh nhÃƒÂ  cung cÃ¡ÂºÂ¥p thÃƒÂ´ng bÃƒÂ¡o.' });
+      return res.status(501).json({ success: false, message: 'Ch� °a thá»� báº­t email/push/webhook: há»⬡ thá»��ng ch� °a cáº¥u hÒ¬nh nhÒ  cung cáº¥p thÒ´ng bÒ¡o.' });
     }
     const setting = await AdminSetting.findOneAndUpdate(
       { key: 'system' },
@@ -232,8 +232,8 @@ router.get('/notifications', async (req, res, next) => {
       notifications: pendingRequests.map((reqDoc) => ({
         id: `req-${reqDoc.id}`,
         type: 'user',
-        title: reqDoc.type === 'delete_account' ? 'YÃƒÂªu cÃ¡ÂºÂ§u xÃƒÂ³a tÃƒÂ i khoÃ¡ÂºÂ£n' : 'YÃƒÂªu cÃ¡ÂºÂ§u hÃ¡Â»â€” trÃ¡Â»Â£',
-        description: `${reqDoc.title} Ã¢â‚¬â€ ${reqDoc.user_name}`,
+        title: reqDoc.type === 'delete_account' ? 'YÒªu cáº§u xÒ³a tÒ i khoáº£n' : 'YÒªu cáº§u há»� trá»£',
+        description: `${reqDoc.title} â��⬝ ${reqDoc.user_name}`,
         createdAt: dateLabel(reqDoc.created_at),
       })),
     });
@@ -243,7 +243,7 @@ router.get('/notifications', async (req, res, next) => {
 });
 
 // ==========================================
-// QUÃ¡ÂºÂ¢N LÃƒÂ YÃƒÅ U CÃ¡ÂºÂ¦U TÃ¡Â»Âª KHÃƒÂCH HÃƒâ‚¬NG (GÃ¡Â»â€™M YÃƒÅ U CÃ¡ÂºÂ¦U XÃƒâ€œA TÃƒâ‚¬I KHOÃ¡ÂºÂ¢N)
+// QUáº¢N LÒ YÒŠU Cáº¦U Tá»ª KHÒCH HÒ��NG (Gá»�"M YÒŠU Cáº¦U XÒ�SA TÒ��I KHOáº¢N)
 // ==========================================
 router.get('/requests', async (req, res, next) => {
   try {
@@ -285,12 +285,12 @@ router.patch('/requests/:id', async (req, res, next) => {
     const { status, adminNote } = req.body;
     const allowedStatuses = ['pending', 'in_progress', 'approved', 'rejected', 'resolved'];
     if (!allowedStatuses.includes(status)) {
-      return res.status(400).json({ success: false, message: 'TrÃ¡ÂºÂ¡ng thÃƒÂ¡i khÃƒÂ´ng hÃ¡Â»Â£p lÃ¡Â»â€¡.' });
+      return res.status(400).json({ success: false, message: 'Tráº¡ng thÒ¡i khÒ´ng há»£p lá»⬡.' });
     }
 
     const requestDoc = await SupportRequest.findOne({ id: req.params.id });
     if (!requestDoc) {
-      return res.status(404).json({ success: false, message: 'KhÃƒÂ´ng tÃƒÂ¬m thÃ¡ÂºÂ¥y yÃƒÂªu cÃ¡ÂºÂ§u.' });
+      return res.status(404).json({ success: false, message: 'KhÒ´ng tÒ¬m tháº¥y yÒªu cáº§u.' });
     }
 
     requestDoc.status = status;
@@ -301,14 +301,14 @@ router.patch('/requests/:id', async (req, res, next) => {
     }
     await requestDoc.save();
 
-    // NÃ¡ÂºÂ¿u duyÃ¡Â»â€¡t yÃƒÂªu cÃ¡ÂºÂ§u xÃƒÂ³a tÃƒÂ i khoÃ¡ÂºÂ£n -> VÃƒÂ´ hiÃ¡Â»â€¡u hÃƒÂ³a (khÃƒÂ³a) tÃƒÂ i khoÃ¡ÂºÂ£n thay vÃƒÂ¬ xÃƒÂ³a vÃ„Â©nh viÃ¡Â»â€¦n dÃ¡Â»Â¯ liÃ¡Â»â€¡u lÃ¡Â»â€¹ch sÃ¡Â»Â­
+    // Náº¿u duyá»⬡t yÒªu cáº§u xÒ³a tÒ i khoáº£n -> VÒ´ hiá»⬡u hÒ³a (khÒ³a) tÒ i khoáº£n thay vÒ¬ xÒ³a v�©nh viá»⬦n dá»¯ liá»⬡u lá»⬹ch sá»­
     if (requestDoc.type === 'delete_account' && status === 'approved') {
       await Profile.updateOne({ id: requestDoc.user_id }, { $set: { is_banned: true } });
     }
 
     res.json({
       success: true,
-      message: 'Ã„ÂÃƒÂ£ cÃ¡ÂºÂ­p nhÃ¡ÂºÂ­t trÃ¡ÂºÂ¡ng thÃƒÂ¡i yÃƒÂªu cÃ¡ÂºÂ§u.',
+      message: '�Ò£ cáº­p nháº­t tráº¡ng thÒ¡i yÒªu cáº§u.',
       request: {
         id: requestDoc.id,
         status: requestDoc.status,

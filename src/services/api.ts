@@ -453,6 +453,11 @@ class ApiService {
       }),
     getMembers: (householdId: string) =>
       this.request<{ success: boolean; data: any[] }>(`/households/${householdId}/members`),
+    removeMember: (householdId: string, userId: string) =>
+      this.request<{ success: boolean; message: string }>(
+        `/households/${householdId}/members/${userId}`,
+        { method: 'DELETE' }
+      ),
     inviteMember: (householdId: string, payload: { invited_email?: string; role?: 'admin' | 'member' }) =>
       this.request<{ success: boolean; message: string; invite_token: string; data: any }>(
         `/households/${householdId}/invitations`,

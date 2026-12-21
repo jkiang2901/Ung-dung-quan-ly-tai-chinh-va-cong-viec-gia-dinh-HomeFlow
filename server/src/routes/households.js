@@ -245,14 +245,45 @@ router.post('/:id/invitations', requireAuth, async (req, res, next) => {
       });
     }
 
+    const assignedRole = ['admin', 'viewer'].includes(role) ? role : 'member';
+
+    // Nếu là mã mời trực tiếp trên app (không có email): giữ nguyên mã còn hiệu lực (60s kiểu Steam Guard)
+    if (!targetEmail) {
+      const now = new Date();
+      const maxSteamGuardExpiry = new Date(now.getTime() + 65 * 1000);
+      const activeCodeInvite = await HouseholdInvitation.findOne({
+        household_id: householdId,
+        invited_email: '',
+        status: 'pending',
+        expires_at: { $gt: now, $lte: maxSteamGuardExpiry },
+      }).sort({ created_at: -1 });
+
+      if (activeCodeInvite && activeCodeInvite.invite_code) {
+        return res.status(200).json({
+          success: true,
+          message: 'Mã mời gia đình đang còn hiệu lực.',
+          invite_token: activeCodeInvite.invite_code,
+          invite_code: activeCodeInvite.invite_code,
+          expires_at: activeCodeInvite.expires_at,
+          ttl_seconds: 60,
+          data: activeCodeInvite,
+        });
+      }
+
+      // Đánh dấu các mã cũ đã hết hạn trước khi tạo mã mới
+      await HouseholdInvitation.updateMany(
+        { household_id: householdId, invited_email: '', status: 'pending' },
+        { $set: { status: 'expired' } }
+      );
+    }
+
     const token = crypto.randomBytes(32).toString('hex');
     const token_hash = crypto.createHash('sha256').update(token).digest('hex');
     const invite_code = `HF${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 7); // 7 ngày
-
-    const assignedRole = ['admin', 'viewer'].includes(role) ? role : 'member';
+    const expiresAt = targetEmail
+      ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
+      : new Date(Date.now() + 60 * 1000); // 60 giây kiểu Steam Guard cho mã mời trực tiếp
 
     if (targetEmail) {
       if (targetEmail === req.user.email.toLowerCase()) {
@@ -307,9 +338,11 @@ router.post('/:id/invitations', requireAuth, async (req, res, next) => {
 
     res.status(201).json({
       success: true,
-      message: targetEmail ? 'Đã gửi lời mời thành công.' : 'Đã tạo đường link & mã mời thành công.',
-      invite_token: token,
+      message: targetEmail ? 'Đã gửi lời mời thành công.' : 'Đã tạo mã mời gia đình mới (hiệu lực 60 giây).',
+      invite_token: targetEmail ? token : invite_code,
       invite_code,
+      expires_at: expiresAt,
+      ttl_seconds: targetEmail ? 7 * 24 * 3600 : 60,
       data: invitation,
     });
   } catch (error) {

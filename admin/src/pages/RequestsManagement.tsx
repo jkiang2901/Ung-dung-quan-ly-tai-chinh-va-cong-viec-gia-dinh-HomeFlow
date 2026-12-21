@@ -89,9 +89,6 @@ export const RequestsManagement: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-extrabold text-slate-900">Yêu cầu từ khách hàng</h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Tiếp nhận và xử lý yêu cầu hỗ trợ, góp ý và yêu cầu xóa tài khoản từ người dùng app.
-          </p>
         </div>
         <button
           onClick={() => void refresh()}

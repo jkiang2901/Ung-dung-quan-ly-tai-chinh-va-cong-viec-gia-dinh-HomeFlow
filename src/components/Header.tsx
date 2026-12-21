@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, Image, StyleSheet } from 'react-native';
-import { Bell, Home, LogOut } from 'lucide-react-native';
+import { Home, LogOut } from 'lucide-react-native';
 import type { FamilyMember, AuthUser } from '../types';
 import { useTheme } from '../context/ThemeContext';
 
@@ -8,8 +8,6 @@ interface HeaderProps {
   members: FamilyMember[];
   currentUser?: AuthUser | null;
   subtitle?: string;
-  unreadCount?: number;
-  onOpenNotifications?: () => void;
   onLogoClick?: () => void;
   onLogout?: () => void;
   onOpenFamily?: () => void;
@@ -20,8 +18,6 @@ export const Header: React.FC<HeaderProps> = ({
   members,
   currentUser,
   subtitle = 'Trang Chủ',
-  unreadCount = 0,
-  onOpenNotifications,
   onLogoClick,
   onLogout,
   onOpenFamily,
@@ -47,23 +43,6 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Right Actions: Current User & Logout */}
       <View style={styles.rightActions}>
-        {/* Notification Bell */}
-        <TouchableOpacity
-          onPress={onOpenNotifications}
-          style={styles.bellButton}
-          activeOpacity={0.7}
-          accessibilityLabel={`Thông báo (${unreadCount})`}
-        >
-          <Bell size={19} color="#334155" />
-          {unreadCount > 0 && (
-            <View style={styles.unreadBadge}>
-              <Text style={styles.unreadBadgeText}>
-                {unreadCount > 9 ? '9+' : String(unreadCount)}
-              </Text>
-            </View>
-          )}
-        </TouchableOpacity>
-
         {/* Current user avatar — bấm vào để mở màn hình Cài đặt */}
         {currentUser ? (
           <View style={styles.userProfilePill}>

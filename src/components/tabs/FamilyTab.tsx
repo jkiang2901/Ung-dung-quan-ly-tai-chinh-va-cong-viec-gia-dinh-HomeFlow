@@ -1,25 +1,42 @@
 import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, Image, ScrollView, StyleSheet, TextInput, ActivityIndicator } from 'react-native';
+import { View, Text, TouchableOpacity, Image, ScrollView, StyleSheet, TextInput, ActivityIndicator, Modal, TouchableWithoutFeedback } from 'react-native';
 import type { FamilyMember, RoleType } from '../../types';
-import { UserPlus, ShieldCheck, Heart, KeyRound } from 'lucide-react-native';
+import { UserPlus, ShieldCheck, Heart, KeyRound, Trash2, AlertTriangle } from 'lucide-react-native';
 import { useTheme } from '../../context/ThemeContext';
 
 interface FamilyTabProps {
   members: FamilyMember[];
+  currentUserId?: string;
   userRole?: RoleType;
   onOpenInviteModal?: () => void;
   onJoinByCode?: (code: string) => Promise<boolean>;
+  onRemoveMember?: (memberId: string, memberName: string) => Promise<boolean>;
 }
 
 export const FamilyTab: React.FC<FamilyTabProps> = ({
   members,
+  currentUserId,
   userRole = 'OWNER',
   onOpenInviteModal,
   onJoinByCode,
+  onRemoveMember,
 }) => {
   const { colors } = useTheme();
   const [joinCode, setJoinCode] = useState('');
   const [joining, setJoining] = useState(false);
+  const [confirmTarget, setConfirmTarget] = useState<FamilyMember | null>(null);
+  const [removing, setRemoving] = useState(false);
+
+  const handleConfirmRemove = async () => {
+    if (!confirmTarget || !onRemoveMember) return;
+    setRemoving(true);
+    try {
+      const ok = await onRemoveMember(confirmTarget.id, confirmTarget.name);
+      if (ok) setConfirmTarget(null);
+    } finally {
+      setRemoving(false);
+    }
+  };
 
   const handleJoinPress = async () => {
     const trimmed = joinCode.trim();
@@ -79,25 +96,37 @@ export const FamilyTab: React.FC<FamilyTabProps> = ({
               </View>
 
               <View style={styles.roleTagBox}>
-                <View
-                  style={[
-                    styles.roleBadge,
-                    {
-                      backgroundColor:
-                        m.role === 'OWNER' ? '#ECFDF5' : '#EFF6FF',
-                    },
-                  ]}
-                >
-                  <Text
+                <View style={styles.roleActionsRow}>
+                  <View
                     style={[
-                      styles.roleBadgeText,
+                      styles.roleBadge,
                       {
-                        color: m.role === 'OWNER' ? '#056839' : '#2563EB',
+                        backgroundColor:
+                          m.role === 'OWNER' ? '#ECFDF5' : '#EFF6FF',
                       },
                     ]}
                   >
-                    {m.role === 'OWNER' ? 'Chủ Hộ Gia Đình' : 'Thành Viên Gia Đình'}
-                  </Text>
+                    <Text
+                      style={[
+                        styles.roleBadgeText,
+                        {
+                          color: m.role === 'OWNER' ? '#056839' : '#2563EB',
+                        },
+                      ]}
+                    >
+                      {m.role === 'OWNER' ? 'Chủ Hộ Gia Đình' : 'Thành Viên Gia Đình'}
+                    </Text>
+                  </View>
+                  {userRole === 'OWNER' && m.role !== 'OWNER' && m.id !== currentUserId && onRemoveMember && (
+                    <TouchableOpacity
+                      onPress={() => setConfirmTarget(m)}
+                      style={styles.removeMemberBtn}
+                      activeOpacity={0.7}
+                      accessibilityLabel={`Xóa ${m.name}`}
+                    >
+                      <Trash2 size={14} color="#DC2626" />
+                    </TouchableOpacity>
+                  )}
                 </View>
               </View>
             </View>
@@ -157,6 +186,56 @@ export const FamilyTab: React.FC<FamilyTabProps> = ({
           • <Text style={{ fontWeight: '800', color: '#2563EB' }}>Thành Viên Gia Đình</Text>: Được xem ví, tạo thu chi, thực hiện chuyển tiền nếu được cấp quyền. Không quản lý ví hay phân quyền.
         </Text>
       </View>
+
+      {/* Modal xác nhận xóa thành viên */}
+      <Modal
+        visible={Boolean(confirmTarget)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => !removing && setConfirmTarget(null)}
+      >
+        <TouchableWithoutFeedback onPress={() => !removing && setConfirmTarget(null)}>
+          <View style={styles.confirmOverlay}>
+            <TouchableWithoutFeedback onPress={(e) => e.stopPropagation()}>
+              <View style={styles.confirmCard}>
+                <View style={styles.confirmIconBox}>
+                  <AlertTriangle size={24} color="#DC2626" />
+                </View>
+                <Text style={styles.confirmTitle}>Xác nhận xóa thành viên</Text>
+                <Text style={styles.confirmMessage}>
+                  Bạn có chắc chắn muốn loại bỏ{' '}
+                  <Text style={{ fontWeight: '800', color: '#0F172A' }}>
+                    {confirmTarget?.name}
+                  </Text>{' '}
+                  khỏi gia đình không? Người này sẽ không còn truy cập được Quỹ chung và việc nhà của gia đình.
+                </Text>
+                <View style={styles.confirmBtnRow}>
+                  <TouchableOpacity
+                    onPress={() => setConfirmTarget(null)}
+                    disabled={removing}
+                    style={styles.confirmCancelBtn}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.confirmCancelText}>Hủy</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={handleConfirmRemove}
+                    disabled={removing}
+                    style={[styles.confirmDeleteBtn, removing && { opacity: 0.7 }]}
+                    activeOpacity={0.8}
+                  >
+                    {removing ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <Text style={styles.confirmDeleteText}>Xóa thành viên</Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </TouchableWithoutFeedback>
+          </View>
+        </TouchableWithoutFeedback>
+      </Modal>
     </ScrollView>
   );
 };
@@ -360,6 +439,86 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   joinBtnText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  roleActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  removeMemberBtn: {
+    padding: 6,
+    borderRadius: 8,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
+  confirmOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  confirmCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 22,
+    padding: 20,
+    alignItems: 'center',
+    gap: 10,
+  },
+  confirmIconBox: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#FEF2F2',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  confirmTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#0F172A',
+    textAlign: 'center',
+  },
+  confirmMessage: {
+    fontSize: 13,
+    color: '#475569',
+    textAlign: 'center',
+    lineHeight: 19,
+  },
+  confirmBtnRow: {
+    flexDirection: 'row',
+    gap: 10,
+    width: '100%',
+    marginTop: 6,
+  },
+  confirmCancelBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+  },
+  confirmCancelText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  confirmDeleteBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    alignItems: 'center',
+    backgroundColor: '#DC2626',
+  },
+  confirmDeleteText: {
     fontSize: 13,
     fontWeight: '800',
     color: '#FFFFFF',

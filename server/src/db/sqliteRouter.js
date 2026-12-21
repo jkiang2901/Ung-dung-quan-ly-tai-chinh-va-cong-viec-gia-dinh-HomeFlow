@@ -1013,6 +1013,42 @@ sqliteFallbackRouter.get('/households/:id/members', requireSqliteAuth, (req, res
   return res.json({ success: true, data: members, mode: 'sqlite_offline' });
 });
 
+sqliteFallbackRouter.delete('/households/:id/members/:userId', requireSqliteAuth, (req, res) => {
+  const db = getSqliteDb();
+  const { id: householdId, userId } = req.params;
+
+  const myMembership = db.prepare(`
+    SELECT * FROM household_members WHERE household_id = ? AND user_id = ? AND status = 'active'
+  `).get(householdId, req.user.id);
+
+  if (!myMembership) {
+    return res.status(403).json({ success: false, message: 'Bạn không thuộc gia đình này.' });
+  }
+
+  const targetMembership = db.prepare(`
+    SELECT * FROM household_members WHERE household_id = ? AND user_id = ? AND status = 'active'
+  `).get(householdId, userId);
+
+  if (!targetMembership) {
+    return res.status(404).json({ success: false, message: 'Không tìm thấy thành viên trong gia đình.' });
+  }
+
+  const isSelf = userId === req.user.id;
+  if (!isSelf && !['owner', 'admin'].includes(myMembership.role)) {
+    return res.status(403).json({ success: false, message: 'Chỉ chủ hộ mới có quyền xóa thành viên.' });
+  }
+  if (!isSelf && targetMembership.role === 'owner') {
+    return res.status(403).json({ success: false, message: 'Không thể xóa chủ hộ khỏi gia đình.' });
+  }
+
+  db.prepare(`UPDATE household_members SET status = 'removed' WHERE household_id = ? AND user_id = ?`).run(
+    householdId,
+    userId
+  );
+
+  return res.json({ success: true, message: 'Đã xóa thành viên khỏi gia đình.', mode: 'sqlite_offline' });
+});
+
 sqliteFallbackRouter.post('/households/:id/invitations', requireSqliteAuth, (req, res) => {
   const db = getSqliteDb();
   let householdId = req.params.id;
@@ -1088,11 +1124,43 @@ sqliteFallbackRouter.post('/households/:id/invitations', requireSqliteAuth, (req
   }
 
   const assignedRole = ['admin', 'viewer'].includes(role) ? role : 'member';
+  const nowIso = new Date().toISOString();
+
+  // Nếu là mã mời trực tiếp (không có email): giữ nguyên mã còn hiệu lực (60s kiểu Steam Guard)
+  if (!targetEmail) {
+    const maxExpIso = new Date(Date.now() + 65 * 1000).toISOString();
+    const activeInv = db.prepare(`
+      SELECT * FROM household_invitations
+      WHERE household_id = ? AND (email IS NULL OR email = '') AND status = 'pending' AND expires_at > ? AND expires_at <= ?
+      ORDER BY created_at DESC LIMIT 1
+    `).get(householdId, nowIso, maxExpIso);
+
+    if (activeInv && activeInv.invite_code) {
+      return res.status(200).json({
+        success: true,
+        message: 'Mã mời gia đình đang còn hiệu lực.',
+        invite_token: activeInv.invite_code,
+        invite_code: activeInv.invite_code,
+        expires_at: activeInv.expires_at,
+        ttl_seconds: 60,
+        data: activeInv,
+        mode: 'sqlite_offline',
+      });
+    }
+
+    db.prepare(`
+      UPDATE household_invitations SET status = 'expired'
+      WHERE household_id = ? AND (email IS NULL OR email = '') AND status = 'pending'
+    `).run(householdId);
+  }
+
   const token = uuidv4().replace(/-/g, '');
   const shortCode = `HF${token.slice(0, 6).toUpperCase()}`;
   const id = uuidv4();
-  const now = new Date().toISOString();
-  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  const now = nowIso;
+  const expiresAt = targetEmail
+    ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
+    : new Date(Date.now() + 60 * 1000).toISOString();
 
   db.prepare(`
     INSERT INTO household_invitations (id, household_id, invited_by_user_id, email, role, invite_code, status, expires_at, created_at)
@@ -1101,9 +1169,11 @@ sqliteFallbackRouter.post('/households/:id/invitations', requireSqliteAuth, (req
 
   return res.status(201).json({
     success: true,
-    message: targetEmail ? 'Đã gửi lời mời thành công.' : 'Đã tạo đường link & mã mời thành công.',
+    message: targetEmail ? 'Đã gửi lời mời thành công.' : 'Đã tạo mã mời gia đình mới (hiệu lực 60 giây).',
     invite_token: shortCode,
     invite_code: shortCode,
+    expires_at: expiresAt,
+    ttl_seconds: targetEmail ? 7 * 24 * 3600 : 60,
     data: {
       id,
       household_id: householdId,

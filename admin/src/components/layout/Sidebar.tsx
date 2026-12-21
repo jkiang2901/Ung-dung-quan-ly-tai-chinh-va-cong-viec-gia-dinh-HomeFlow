@@ -21,7 +21,6 @@ const navItems: Array<{ path: string; label: string; icon: React.ComponentType<{
     path: '/',
     label: 'Dashboard lưu lượng',
     icon: LayoutDashboard,
-    badge: 'Bảo mật',
   },
   {
     path: '/requests',
@@ -64,15 +63,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
                 Admin
               </span>
             </div>
-            <p className="text-[11px] text-slate-400">Hệ thống quản trị tài chính</p>
           </div>
         </div>
 
         {/* Navigation list */}
         <div className="flex-1 overflow-y-auto px-4 py-5 space-y-1.5">
-          <p className="px-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-2">
-            Phân hệ quản trị
-          </p>
 
           {navItems.map((item) => {
             const Icon = item.icon;
